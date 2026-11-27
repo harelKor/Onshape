@@ -5,7 +5,8 @@ import(path : "onshape/std/common.fs", version : "3112.0");
 // Cuts a label (the part's name by default) into flat or cylindrical faces, so look-alike
 // 3D printed parts (spacers, pulleys) can be sorted after printing.
 // AutoCount numbers the faces instead: Text becomes a prefix, and the faces get
-// <prefix>1, <prefix>2, ... in the order of the face list (drag rows to reorder).
+// <prefix>1, <prefix>2, ... (or from Start at) in the order of the face list (drag rows to reorder).
+// Fillet inner edges rounds the floor of the letters.
 
 export enum EngraveFont
 {
@@ -56,7 +57,19 @@ const DEPTH_BOUNDS = {
             (yard) : 0.0007
         } as LengthBoundSpec;
 
-const REF_BOX = 10 * millimeter;       // text box height used to measure the glyphs once
+const START_BOUNDS = { (unitless) : [0, 1, 1e5] } as IntegerBoundSpec;
+
+// Rounds the floor of the letters. Must stay below Depth; 0.2 mm is one print layer.
+const FILLET_BOUNDS = {
+            (meter) : [0.00001, 0.0002, 0.01],
+            (centimeter) : 0.02,
+            (millimeter) : 0.2,
+            (inch) : 0.008,
+            (foot) : 0.0007,
+            (yard) : 0.0002
+        } as LengthBoundSpec;
+
+const REF_BOX =10 * millimeter;       // text box height used to measure the glyphs once
 const MARGIN = 0.4 * millimeter;       // clear space kept between the text and the face's edges
 const MIN_HEIGHT = 1 * millimeter;     // below this nothing prints legibly
 const ON_FACE_TOLERANCE = 1e-6 * meter;
@@ -85,6 +98,9 @@ export const partNumberEngrave = defineFeature(function(context is Context, id i
                              "Filter" : EntityType.FACE && (GeometryType.PLANE || GeometryType.CYLINDER) && ConstructionObject.NO && SketchObject.NO }
                 item.face is Query;
             }
+
+            annotation { "Name" : "Start at", "Description" : "Number engraved on the first face; the rest count up from it." }
+            isInteger(definition.startAt, START_BOUNDS);
         }
         else
         {
@@ -102,6 +118,16 @@ export const partNumberEngrave = defineFeature(function(context is Context, id i
 
         annotation { "Name" : "Depth" }
         isLength(definition.depth, DEPTH_BOUNDS);
+
+        annotation { "Name" : "Fillet inner edges", "Default" : false,
+                     "Description" : "Round the edges along the floor of the letters." }
+        definition.filletInner is boolean;
+
+        if (definition.filletInner)
+        {
+            annotation { "Name" : "Fillet radius" }
+            isLength(definition.filletRadius, FILLET_BOUNDS);
+        }
 
         annotation { "Name" : "Font", "Default" : EngraveFont.OPEN_SANS_BOLD }
         definition.font is EngraveFont;
@@ -127,6 +153,8 @@ export const partNumberEngrave = defineFeature(function(context is Context, id i
             throw regenError("Select the faces to engrave.", [definition.autoCount ? "numberedFaces" : "faces"]);
         if (!definition.autoCount && definition.text == "")
             throw regenError("Type the text to engrave.", ["text"]);
+        if (definition.filletInner && definition.filletRadius >= definition.depth)
+            throw regenError("Fillet radius must be smaller than Depth.", ["filletRadius", "depth"]);
 
         const font = FONT_FILES[definition.font];
         // Each different label is measured once (AutoCount gives every face its own label).
@@ -135,17 +163,19 @@ export const partNumberEngrave = defineFeature(function(context is Context, id i
         var toolsByPart = {};
         var tempBodies = [];
         var notes = { "shrunk" : [], "warnings" : [] };
+        var surfaces = [];
         for (var i = 0; i < size(faces); i += 1)
         {
             const face = faces[i];
             const part = evaluateQuery(context, qOwnerBody(face))[0];
 
             var faceDefinition = definition;
-            faceDefinition.text = definition.autoCount ? definition.text ~ (i + 1) : definition.text;
+            faceDefinition.text = definition.autoCount ? definition.text ~ (definition.startAt + i) : definition.text;
             if (glyphs[faceDefinition.text] == undefined)
                 glyphs[faceDefinition.text] = measureText(context, id + ("measure" ~ size(glyphs)), faceDefinition.text, font);
             const glyph = glyphs[faceDefinition.text];
 
+            surfaces = append(surfaces, evSurfaceDefinition(context, { "face" : face }));
             const result = engraveFace(context, id + ("face" ~ i), faceDefinition, face, part, glyph, font);
             toolsByPart[part] = append(toolsByPart[part] == undefined ? [] : toolsByPart[part], result.tool);
             tempBodies = concatenateArrays([tempBodies, result.temp]);
@@ -168,6 +198,13 @@ export const partNumberEngrave = defineFeature(function(context is Context, id i
             cut += 1;
         }
         opDeleteBodies(context, id + "cleanup", { "entities" : qUnion(tempBodies) });
+
+        if (definition.filletInner)
+        {
+            const warning = filletFloors(context, id, definition, surfaces);
+            if (warning != undefined)
+                notes.warnings = append(notes.warnings, warning);
+        }
 
         reportNotes(context, id, notes);
     });
@@ -419,6 +456,52 @@ function engraveCylinder(context is Context, id is Id, definition is map, face i
             "height" : fitted,
             "warning" : warning
         };
+}
+
+// ----- Fillet -----
+
+/**
+ * Rounds the edges on the floor of the cut letters. The cut's faces keep the history of the
+ * extrude/thicken tools, so they are found by id; of their edges, the floor ones are those that
+ * sit Depth below the original face (the top edges lie on it). Returns a warning if it can't.
+ */
+function filletFloors(context is Context, id is Id, definition is map, surfaces is array)
+{
+    var floorEdges = [];
+    for (var i = 0; i < size(surfaces); i += 1)
+    {
+        const cutFaces = qCreatedBy(id + ("face" ~ i), EntityType.FACE);
+        for (var edge in evaluateQuery(context, qAdjacent(cutFaces, AdjacencyType.EDGE, EntityType.EDGE)))
+        {
+            const middle = evEdgeTangentLine(context, { "edge" : edge, "parameter" : 0.5 }).origin;
+            // 3/4 Depth also skips the short upright edges at sharp letter corners (middle at 1/2).
+            if (distanceFromSurface(surfaces[i], middle) > definition.depth * 0.75)
+                floorEdges = append(floorEdges, edge);
+        }
+    }
+    if (size(floorEdges) == 0)
+        return "Couldn't find the floor edges to fillet.";
+
+    var filleted = false;
+    try silent
+    {
+        opFillet(context, id + "fillet", {
+                    "entities" : qUnion(floorEdges),
+                    "radius" : definition.filletRadius
+                });
+        filleted = true;
+    }
+    return filleted ? undefined : "Fillet failed (letter strokes too thin for the radius?). Lower Fillet radius.";
+}
+
+/** How far a point is from the (untrimmed) plane or cylinder the text was engraved into. */
+function distanceFromSurface(surface, point is Vector)
+{
+    if (surface is Plane)
+        return abs(dot(point - surface.origin, surface.normal));
+    const cs = surface.coordSystem;
+    const v = point - cs.origin;
+    return abs(norm(v - cs.zAxis * dot(v, cs.zAxis)) - surface.radius);
 }
 
 // ----- Helpers -----
