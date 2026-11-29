@@ -192,8 +192,8 @@ function evRoller(context is Context, roller is Query, field is string, ropeOffs
             throw regenError("Select a cylindrical face or a circular edge.", [field]);
         cSys = surface.coordSystem;
         radius = surface.radius;
-        const box = evBox3d(context, { "topology" : roller, "cSys" : cSys, "tight" : true });
-        axialMid = (box.minCorner[2] + box.maxCorner[2]) / 2 / meter;
+        const faceBounds = evBox3d(context, { "topology" : roller, "cSys" : cSys, "tight" : true });
+        axialMid = (faceBounds.minCorner[2] + faceBounds.maxCorner[2]) / 2 / meter;
     }
     else
     {
