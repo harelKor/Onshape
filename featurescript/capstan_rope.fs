@@ -12,14 +12,15 @@ import(path : "onshape/std/common.fs", version : "3132.0");
  *
  *  - Each spiral is centred on the middle of its selected cylinder face (the face's middle mate
  *    connector), or on the plane of a selected circle edge, plus an optional axial offset.
- *  - Each line leaves one roller and arrives on the other tangent to both cylinders, so roller
- *    axes can be at any angle: parallel rollers, or a horizontal and a vertical roller where the
- *    lines run diagonally to change the spinning axis.
+ *  - Optional idlers on either line: the rope runs on the idler's surface at the middle of the
+ *    face and bends around it on the inside of the turn (Flip wrap side to change).
+ *  - Every straight piece is tangent to the two cylinders it joins, so axes can be at any angle:
+ *    parallel rollers, or a horizontal and a vertical roller with diagonal lines.
  *  - Line contact points are fixed by the geometry, so the loops are rounded to the nearest
  *    count that joins both lines; the feature reports the loops it used.
  *
  * The centreline is one closed fitted spline (spirals sampled SAMPLES_PER_TURN times per turn),
- * so the joins between spirals and lines are smooth and the sweep is a single clean body.
+ * so the joins between wraps and lines are smooth and the sweep is a single clean body.
  */
 
 export enum CapstanDiameterType
@@ -33,8 +34,8 @@ const WRAP_GAP_BOUNDS = { (meter) : [0, 0.0005, 0.05], (millimeter) : 0.5, (inch
 const LOOPS_BOUNDS = { (unitless) : [0, 3, 200] } as RealBoundSpec;
 
 // Path sampling, solver limits and tolerances (not user inputs).
-const SAMPLES_PER_TURN = 36;   // spline points per spiral turn
-const MIN_LINE_SEGMENTS = 2;   // so every line has a midpoint (the spline seam sits there)
+const SAMPLES_PER_TURN = 36;   // spline points per full turn of a wrap
+const MIN_LINE_SEGMENTS = 2;   // so every line has a midpoint (the spline seam sits on line 1)
 const MAX_LINE_SEGMENTS = 200; // spline points along each straight rope line
 const TANGENT_ITERATIONS = 100;
 const LAYOUT_ITERATIONS = 20;
@@ -42,14 +43,16 @@ const LENGTH_TOLERANCE = 1e-10; // metres
 const TURNS_TOLERANCE = 1e-9;
 
 annotation { "Feature Type Name" : "Capstan Rope",
-             "Feature Type Description" : "Closed rope loop of a two-roller capstan: a spiral on each roller joined by two tangent lines. Rollers may be parallel or at an angle." }
+             "Feature Type Description" : "Closed rope loop of a two-roller capstan: a spiral on each roller joined by two tangent lines, optionally around idlers. Rollers may be parallel or at an angle." }
 export const capstanRope = defineFeature(function(context is Context, id is Id, definition is map)
     precondition
     {
-        annotation { "Name" : "Roller A", "Filter" : (EntityType.FACE && GeometryType.CYLINDER) || (EntityType.EDGE && (GeometryType.CIRCLE || GeometryType.ARC)), "MaxNumberOfPicks" : 1 }
+        annotation { "Name" : "Roller A", "MaxNumberOfPicks" : 1,
+                     "Filter" : (EntityType.FACE && GeometryType.CYLINDER) || (EntityType.EDGE && (GeometryType.CIRCLE || GeometryType.ARC)) }
         definition.rollerA is Query;
 
-        annotation { "Name" : "Roller B", "Filter" : (EntityType.FACE && GeometryType.CYLINDER) || (EntityType.EDGE && (GeometryType.CIRCLE || GeometryType.ARC)), "MaxNumberOfPicks" : 1 }
+        annotation { "Name" : "Roller B", "MaxNumberOfPicks" : 1,
+                     "Filter" : (EntityType.FACE && GeometryType.CYLINDER) || (EntityType.EDGE && (GeometryType.CIRCLE || GeometryType.ARC)) }
         definition.rollerB is Query;
 
         annotation { "Name" : "Selected diameter is", "Default" : CapstanDiameterType.PITCH }
@@ -86,31 +89,58 @@ export const capstanRope = defineFeature(function(context is Context, id is Id, 
         annotation { "Name" : "Axial offset B", "Description" : "Slides spiral B along its roller (0 = centred on the middle of the face)" }
         isLength(definition.offsetB, ZERO_DEFAULT_LENGTH_BOUNDS);
 
+        annotation { "Name" : "Idlers on line 1 (A to B)", "Item name" : "Idler", "Driven query" : "idler",
+                     "Description" : "In the order the rope meets them going from A to B. Drag rows to reorder." }
+        definition.idlers1 is array;
+        for (var item in definition.idlers1)
+        {
+            annotation { "Name" : "Idler", "MaxNumberOfPicks" : 1,
+                         "Filter" : (EntityType.FACE && GeometryType.CYLINDER) || (EntityType.EDGE && (GeometryType.CIRCLE || GeometryType.ARC)) }
+            item.idler is Query;
+
+            annotation { "Name" : "Flip wrap side", "Description" : "Rope goes around this idler the other way" }
+            item.flipSide is boolean;
+        }
+
+        annotation { "Name" : "Idlers on line 2 (B to A)", "Item name" : "Idler", "Driven query" : "idler",
+                     "Description" : "In the order the rope meets them going from B back to A. Drag rows to reorder." }
+        definition.idlers2 is array;
+        for (var item in definition.idlers2)
+        {
+            annotation { "Name" : "Idler", "MaxNumberOfPicks" : 1,
+                         "Filter" : (EntityType.FACE && GeometryType.CYLINDER) || (EntityType.EDGE && (GeometryType.CIRCLE || GeometryType.ARC)) }
+            item.idler is Query;
+
+            annotation { "Name" : "Flip wrap side", "Description" : "Rope goes around this idler the other way" }
+            item.flipSide is boolean;
+        }
+
         annotation { "Name" : "Path only (no solid)", "Description" : "Make just the centreline curve; faster to rebuild" }
         definition.pathOnly is boolean;
     }
     {
         const ropeDiameter = definition.ropeDiameter / meter;
         const pitch = ropeDiameter + definition.wrapGap / meter;
-        const ropeOffset = definition.diameterType == CapstanDiameterType.SURFACE ? ropeDiameter / 2 : 0;
+        const rollerOffset = definition.diameterType == CapstanDiameterType.SURFACE ? ropeDiameter / 2 : 0;
 
-        const rollerA = evRoller(context, definition.rollerA, "rollerA", ropeOffset);
-        const rollerB = evRoller(context, definition.rollerB, "rollerB", ropeOffset);
+        const rollerA = evRoller(context, definition.rollerA, "rollerA", rollerOffset);
+        const rollerB = evRoller(context, definition.rollerB, "rollerB", rollerOffset);
         for (var roller in [[rollerA, "rollerA"], [rollerB, "rollerB"]])
         {
             if (roller[0].radius <= ropeDiameter / 2)
                 throw regenError("Roller is too small for this rope: its pitch radius must be larger than the rope radius.", [roller[1], "ropeDiameter"]);
         }
 
-        const spiralA = {
-                "roller" : rollerA, "field" : "rollerA", "centre" : rollerA.axialMid + definition.offsetA / meter,
-                "sigma" : definition.flipSideA ? -1 : 1, "eta" : definition.flipSpiralA ? -1 : 1 };
-        const spiralB = {
-                "roller" : rollerB, "field" : "rollerB", "centre" : rollerB.axialMid + definition.offsetB / meter,
-                "sigma" : definition.flipSideB ? -1 : 1, "eta" : definition.flipSpiralB ? -1 : 1 };
+        // The rope loop in order: spiral A, idlers on line 1, spiral B, idlers on line 2.
+        const spiralA = spiralElement(rollerA, "rollerA", definition.offsetA, definition.flipSideA, definition.flipSpiralA, definition.loopsA, pitch);
+        const spiralB = spiralElement(rollerB, "rollerB", definition.offsetB, definition.flipSideB, definition.flipSpiralB, definition.loopsB, pitch);
+        const idlers1 = idlerElements(context, definition.idlers1, "idlers1", ropeDiameter / 2);
+        const idlers2 = idlerElements(context, definition.idlers2, "idlers2", ropeDiameter / 2);
+        const indexB = 1 + size(idlers1);
+        const elements = chooseIdlerSides(concatenateArrays([[spiralA], idlers1, [spiralB], idlers2]));
 
-        const layout = solveLayout(spiralA, spiralB, definition.loopsA, definition.loopsB, pitch);
-        const points = ropePoints(spiralA, spiralB, layout, pitch);
+        const layout = solveLayout(elements);
+        const points = ropePoints(elements, layout);
 
         opFitSpline(context, id + "path", { "points" : points });
         const path = qCreatedBy(id + "path", EntityType.EDGE);
@@ -136,19 +166,19 @@ export const capstanRope = defineFeature(function(context is Context, id is Id, 
         }
 
         reportFeatureInfo(context, id, "Rope length " ~ roundToPrecision(ropeLength / millimeter, 1) ~ " mm. Loops used: A " ~
-                roundToPrecision(layout.turnsA, 2) ~ ", B " ~ roundToPrecision(layout.turnsB, 2) ~ ".");
+                roundToPrecision(layout[0].turns, 2) ~ ", B " ~ roundToPrecision(layout[indexB].turns, 2) ~ ".");
     }, { "flipSideA" : false, "flipSpiralA" : false, "flipSideB" : false, "flipSpiralB" : false,
-         "pathOnly" : false, "diameterType" : CapstanDiameterType.PITCH });
+         "pathOnly" : false, "diameterType" : CapstanDiameterType.PITCH, "idlers1" : [], "idlers2" : [] });
 
 // ---------------------------------------------------------------------------------------------
-// Geometry (all unitless metres; z = position along a roller's axis from its origin)
+// Inputs -> loop elements (all unitless metres; z = position along a roller's axis from its origin)
 // ---------------------------------------------------------------------------------------------
 
 /** Axis, origin, rope-centre radius and the axial middle of the selected face (0 for an edge). */
-function evRoller(context is Context, roller is Query, field is string, ropeOffset is number) returns map
+function evRoller(context is Context, roller is Query, field is string, radiusOffset is number) returns map
 {
     if (isQueryEmpty(context, roller))
-        throw regenError("Select a roller (cylindrical face or circular edge).", [field]);
+        throw regenError("Select a cylindrical face or a circular edge.", [field]);
 
     var cSys;
     var radius;
@@ -174,10 +204,69 @@ function evRoller(context is Context, roller is Query, field is string, ropeOffs
     return {
             "origin" : cSys.origin / meter,
             "axis" : normalize(cSys.zAxis),
-            "radius" : radius / meter + ropeOffset,
+            "radius" : radius / meter + radiusOffset,
             "axialMid" : axialMid
         };
 }
+
+/**
+ * A wrap on a roller or idler. sigma = way around the axis the rope travels (+1 counterclockwise),
+ * lead = axial advance per turn (0 for an idler), centre = axial middle of the wrap.
+ */
+function spiralElement(roller is map, field is string, offset is ValueWithUnits, flipSide is boolean,
+        flipSpiral is boolean, loops is number, pitch is number) returns map
+{
+    return {
+            "roller" : roller, "field" : field, "isSpiral" : true,
+            "centre" : roller.axialMid + offset / meter,
+            "sigma" : flipSide ? -1 : 1,
+            "lead" : (flipSpiral ? -1 : 1) * pitch,
+            "loops" : loops
+        };
+}
+
+/** Idlers: the rope runs on the selected surface (plus rope radius) at the middle of the face. */
+function idlerElements(context is Context, items is array, field is string, ropeRadius is number) returns array
+{
+    var elements = [];
+    for (var item in items)
+    {
+        const roller = evRoller(context, item.idler, field, ropeRadius);
+        elements = append(elements, {
+                    "roller" : roller, "field" : field, "isSpiral" : false,
+                    "centre" : roller.axialMid, "lead" : 0, "flipSide" : item.flipSide
+                });
+    }
+    return elements;
+}
+
+/** Each idler bends the rope toward the inside of the turn its neighbours make, unless flipped. */
+function chooseIdlerSides(elements is array) returns array
+{
+    const count = size(elements);
+    var result = elements;
+    for (var i = 0; i < count; i += 1)
+    {
+        if (elements[i].isSpiral)
+            continue;
+        const previous = elementCentre(elements[(i + count - 1) % count]);
+        const here = elementCentre(elements[i]);
+        const next = elementCentre(elements[(i + 1) % count]);
+        const turn = dot(cross(here - previous, next - here), elements[i].roller.axis);
+        const sigma = turn >= 0 ? 1 : -1;
+        result[i].sigma = elements[i].flipSide ? -sigma : sigma;
+    }
+    return result;
+}
+
+function elementCentre(element is map) returns Vector
+{
+    return element.roller.origin + element.roller.axis * element.centre;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tangent lines and layout
+// ---------------------------------------------------------------------------------------------
 
 function surfacePoint(roller is map, radial is Vector, z is number) returns Vector
 {
@@ -195,13 +284,13 @@ function tangentRadial(roller is map, z is number, other is Vector, sign is numb
     const across = relative - roller.axis * dot(relative, roller.axis);
     const distance = norm(across);
     if (distance <= roller.radius)
-        throw regenError("A rope line would pass through a roller. Move the rollers apart, change the loops or flip a wrap side.", [field]);
+        throw regenError("A rope line would pass through a roller or idler. Move it, change the loops or flip a wrap side.", [field]);
     const toward = across / distance;
     const ratio = roller.radius / distance;
     return toward * ratio + cross(roller.axis, toward) * (sign * sqrt(1 - ratio ^ 2));
 }
 
-/** Straight rope line leaving spiral `from` at height fromZ and arriving on `to` at height toZ. */
+/** Straight rope line leaving element `from` at height fromZ and arriving on `to` at height toZ. */
 function ropeLine(from is map, fromZ is number, to is map, toZ is number) returns map
 {
     var fromPoint = from.roller.origin + from.roller.axis * fromZ;
@@ -223,7 +312,7 @@ function ropeLine(from is map, fromZ is number, to is map, toZ is number) return
     return { "fromRadial" : fromRadial, "toRadial" : toRadial };
 }
 
-/** Turns (0..1) from radial `start` to radial `end`, going the spiral's way around. */
+/** Turns (0..1) from radial `start` to radial `end`, going the element's way around. */
 function turnFraction(axis is Vector, start is Vector, end is Vector, sigma is number) returns number
 {
     const fraction = atan2(dot(cross(axis, start), end) * sigma, dot(start, end)) / (2 * PI * radian);
@@ -238,46 +327,68 @@ function matchTurns(requested is number, fraction is number) returns number
 
 /**
  * Spirals are centred on their rollers, so the line contact heights depend on the loop counts and
- * the loop counts depend on where the lines touch. Iterate until both agree.
+ * the loop counts depend on where the lines touch. Iterate until both agree. Returns, per element,
+ * where its wrap starts (radial, z) and how many turns it makes.
  */
-function solveLayout(spiralA is map, spiralB is map, loopsA is number, loopsB is number, pitch is number) returns map
+function solveLayout(elements is array) returns array
 {
-    var turnsA = loopsA;
-    var turnsB = loopsB;
-    var layout;
-    for (var i = 0; i < LAYOUT_ITERATIONS; i += 1)
+    const count = size(elements);
+    var turns = [];
+    for (var element in elements)
+        turns = append(turns, element.isSpiral ? element.loops : 0);
+
+    var layout = [];
+    for (var iteration = 0; iteration < LAYOUT_ITERATIONS; iteration += 1)
     {
-        const startA = spiralA.centre - spiralA.eta * pitch * turnsA / 2;
-        const startB = spiralB.centre - spiralB.eta * pitch * turnsB / 2;
-        const line1 = ropeLine(spiralA, startA + spiralA.eta * pitch * turnsA, spiralB, startB);
-        const line2 = ropeLine(spiralB, startB + spiralB.eta * pitch * turnsB, spiralA, startA);
-        layout = {
-                "turnsA" : turnsA, "turnsB" : turnsB, "startA" : startA, "startB" : startB,
-                "radialA" : line2.toRadial, "radialB" : line1.toRadial
-            };
-        const newA = matchTurns(loopsA, turnFraction(spiralA.roller.axis, line2.toRadial, line1.fromRadial, spiralA.sigma));
-        const newB = matchTurns(loopsB, turnFraction(spiralB.roller.axis, line1.toRadial, line2.fromRadial, spiralB.sigma));
-        const change = abs(newA - turnsA) + abs(newB - turnsB);
-        turnsA = newA;
-        turnsB = newB;
+        var startZ = [];
+        var endZ = [];
+        for (var i = 0; i < count; i += 1)
+        {
+            const start = elements[i].centre - elements[i].lead * turns[i] / 2;
+            startZ = append(startZ, start);
+            endZ = append(endZ, start + elements[i].lead * turns[i]);
+        }
+        var lines = [];
+        for (var i = 0; i < count; i += 1)
+        {
+            const j = (i + 1) % count;
+            lines = append(lines, ropeLine(elements[i], endZ[i], elements[j], startZ[j]));
+        }
+
+        layout = [];
+        var change = 0;
+        for (var i = 0; i < count; i += 1)
+        {
+            const arriving = lines[(i + count - 1) % count].toRadial;
+            const fraction = turnFraction(elements[i].roller.axis, arriving, lines[i].fromRadial, elements[i].sigma);
+            const newTurns = elements[i].isSpiral ? matchTurns(elements[i].loops, fraction) : fraction;
+            change += abs(newTurns - turns[i]);
+            // Spiral heights were laid out with the old count; an idler's arc does not move its heights.
+            layout = append(layout, { "radial" : arriving, "startZ" : startZ[i], "turns" : elements[i].isSpiral ? turns[i] : newTurns });
+            turns[i] = newTurns;
+        }
         if (change < TURNS_TOLERANCE)
             break;
     }
     return layout;
 }
 
-/** Points on a spiral from its start, `turns` turns long. */
-function spiralPoints(spiral is map, radial is Vector, startZ is number, pitch is number, turns is number) returns array
+// ---------------------------------------------------------------------------------------------
+// Spline points
+// ---------------------------------------------------------------------------------------------
+
+/** Points along one wrap from where the rope arrives, `turns` turns long. */
+function wrapPoints(element is map, radial is Vector, startZ is number, turns is number) returns array
 {
-    const roller = spiral.roller;
+    const roller = element.roller;
     const segments = ceil(turns * SAMPLES_PER_TURN);
     var points = [surfacePoint(roller, radial, startZ)];
     for (var i = 1; i <= segments; i += 1)
     {
         const s = turns * i / segments;
-        const angle = 2 * PI * spiral.sigma * s * radian;
+        const angle = 2 * PI * element.sigma * s * radian;
         const direction = radial * cos(angle) + cross(roller.axis, radial) * sin(angle);
-        points = append(points, surfacePoint(roller, direction, startZ + spiral.eta * pitch * s));
+        points = append(points, surfacePoint(roller, direction, startZ + element.lead * s));
     }
     return points;
 }
@@ -293,22 +404,34 @@ function linePoints(from is Vector, to is Vector, spacing is number) returns arr
 }
 
 /**
- * Closed loop: spiral A, line 1, spiral B, line 2. The list starts and ends at the middle of
- * line 1, so the spline seam is on a straight piece.
+ * Closed loop through every wrap and line. The list starts and ends at the middle of the line
+ * leaving roller A, so the spline seam is on a straight piece.
  */
-function ropePoints(spiralA is map, spiralB is map, layout is map, pitch is number) returns array
+function ropePoints(elements is array, layout is array) returns array
 {
-    const pointsA = spiralPoints(spiralA, layout.radialA, layout.startA, pitch, layout.turnsA);
-    const pointsB = spiralPoints(spiralB, layout.radialB, layout.startB, pitch, layout.turnsB);
-    const spacing = 2 * PI * min(spiralA.roller.radius, spiralB.roller.radius) / SAMPLES_PER_TURN;
-    const line1 = linePoints(pointsA[size(pointsA) - 1], pointsB[0], spacing);
-    const line2 = linePoints(pointsB[size(pointsB) - 1], pointsA[0], spacing);
+    const count = size(elements);
+    var smallestRadius = elements[0].roller.radius;
+    var wraps = [];
+    for (var i = 0; i < count; i += 1)
+    {
+        smallestRadius = min(smallestRadius, elements[i].roller.radius);
+        wraps = append(wraps, wrapPoints(elements[i], layout[i].radial, layout[i].startZ, layout[i].turns));
+    }
+    const spacing = 2 * PI * smallestRadius / SAMPLES_PER_TURN;
 
-    const half = floor(size(line1) / 2);
-    const loop = concatenateArrays([
-                subArray(line1, half, size(line1)), pointsB, line2, pointsA, subArray(line1, 0, half),
-                [line1[half]]
-            ]);
+    var lines = [];
+    for (var i = 0; i < count; i += 1)
+    {
+        const wrap = wraps[i];
+        lines = append(lines, linePoints(wrap[size(wrap) - 1], wraps[(i + 1) % count][0], spacing));
+    }
+
+    const firstLine = lines[0];
+    const half = floor(size(firstLine) / 2);
+    var loop = subArray(firstLine, half, size(firstLine));
+    for (var i = 1; i < count; i += 1)
+        loop = concatenateArrays([loop, wraps[i], lines[i]]);
+    loop = concatenateArrays([loop, wraps[0], subArray(firstLine, 0, half), [firstLine[half]]]);
 
     var withUnits = [];
     for (var point in loop)
