@@ -102,17 +102,17 @@ export const capstanRope = defineFeature(function(context is Context, id is Id, 
             item.flipSide is boolean;
         }
 
-        annotation { "Name" : "Idlers on line 2 (B to A)", "Item name" : "Idler", "Driven query" : "idler",
+        annotation { "Name" : "Idlers on line 2 (B to A)", "Item name" : "Idler", "Driven query" : "idler2",
                      "Description" : "In the order the rope meets them going from B back to A. Drag rows to reorder." }
         definition.idlers2 is array;
         for (var item in definition.idlers2)
         {
             annotation { "Name" : "Idler", "MaxNumberOfPicks" : 1,
                          "Filter" : (EntityType.FACE && GeometryType.CYLINDER) || (EntityType.EDGE && (GeometryType.CIRCLE || GeometryType.ARC)) }
-            item.idler is Query;
+            item.idler2 is Query;
 
             annotation { "Name" : "Flip wrap side", "Description" : "Rope goes around this idler the other way" }
-            item.flipSide is boolean;
+            item.flipSide2 is boolean;
         }
 
         annotation { "Name" : "Path only (no solid)", "Description" : "Make just the centreline curve; faster to rebuild" }
@@ -134,8 +134,8 @@ export const capstanRope = defineFeature(function(context is Context, id is Id, 
         // The rope loop in order: spiral A, idlers on line 1, spiral B, idlers on line 2.
         const spiralA = spiralElement(rollerA, "rollerA", definition.offsetA, definition.flipSideA, definition.flipSpiralA, definition.loopsA, pitch);
         const spiralB = spiralElement(rollerB, "rollerB", definition.offsetB, definition.flipSideB, definition.flipSpiralB, definition.loopsB, pitch);
-        const idlers1 = idlerElements(context, definition.idlers1, "idlers1", ropeDiameter / 2);
-        const idlers2 = idlerElements(context, definition.idlers2, "idlers2", ropeDiameter / 2);
+        const idlers1 = idlerElements(context, definition.idlers1, "idler", "flipSide", "idlers1", ropeDiameter / 2);
+        const idlers2 = idlerElements(context, definition.idlers2, "idler2", "flipSide2", "idlers2", ropeDiameter / 2);
         const indexB = 1 + size(idlers1);
         const elements = chooseIdlerSides(concatenateArrays([[spiralA], idlers1, [spiralB], idlers2]));
 
@@ -152,11 +152,11 @@ export const capstanRope = defineFeature(function(context is Context, id is Id, 
             const sketch = newSketchOnPlane(context, id + "profile", { "sketchPlane" : plane(start.origin, start.direction) });
             skCircle(sketch, "rope", { "center" : vector(0, 0) * meter, "radius" : definition.ropeDiameter / 2 });
             skSolve(sketch);
-            try
+            try silent
             {
                 opSweep(context, id + "sweep", { "profiles" : qSketchRegion(id + "profile"), "path" : path });
             }
-            catch (error)
+            if (isQueryEmpty(context, qCreatedBy(id + "sweep", EntityType.BODY)))
             {
                 throw regenError("Could not sweep the rope; loops or lines may be touching. Increase Gap between loops or flip a wrap side.", ["wrapGap"]);
             }
@@ -226,15 +226,16 @@ function spiralElement(roller is map, field is string, offset is ValueWithUnits,
 }
 
 /** Idlers: the rope runs on the selected surface (plus rope radius) at the middle of the face. */
-function idlerElements(context is Context, items is array, field is string, ropeRadius is number) returns array
+function idlerElements(context is Context, items is array, queryKey is string, flipKey is string, field is string,
+        ropeRadius is number) returns array
 {
     var elements = [];
     for (var item in items)
     {
-        const roller = evRoller(context, item.idler, field, ropeRadius);
+        const roller = evRoller(context, item[queryKey], field, ropeRadius);
         elements = append(elements, {
                     "roller" : roller, "field" : field, "isSpiral" : false,
-                    "centre" : roller.axialMid, "lead" : 0, "flipSide" : item.flipSide
+                    "centre" : roller.axialMid, "lead" : 0, "flipSide" : item[flipKey]
                 });
     }
     return elements;
