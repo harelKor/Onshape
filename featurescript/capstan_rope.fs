@@ -12,8 +12,9 @@ import(path : "onshape/std/common.fs", version : "3132.0");
  *
  *  - Each spiral is centred on the middle of its selected cylinder face (the face's middle mate
  *    connector), or on the plane of a selected circle edge, plus an optional axial offset.
- *  - Optional idlers on either line: the rope runs on the idler's surface at the middle of the
- *    face and bends around it on the inside of the turn (Flip wrap side to change).
+ *  - Optional idlers on either line: the rope runs on the idler's surface, bends around it on
+ *    the inside of the turn (Flip wrap side to change) and keeps its trajectory: it meets the
+ *    idler at whatever height the line reaches it and keeps the same slope around it.
  *  - Every straight piece is tangent to the two cylinders it joins, so axes can be at any angle:
  *    parallel rollers, or a horizontal and a vertical roller with diagonal lines.
  *  - Line contact points are fixed by the geometry, so the loops are rounded to the nearest
@@ -38,9 +39,10 @@ const SAMPLES_PER_TURN = 36;   // spline points per full turn of a wrap
 const MIN_LINE_SEGMENTS = 2;   // so every line has a midpoint (the spline seam sits on line 1)
 const MAX_LINE_SEGMENTS = 200; // spline points along each straight rope line
 const TANGENT_ITERATIONS = 100;
-const LAYOUT_ITERATIONS = 20;
+const LAYOUT_ITERATIONS = 100;
 const LENGTH_TOLERANCE = 1e-10; // metres
 const TURNS_TOLERANCE = 1e-9;
+const HEIGHT_TOLERANCE = 1e-8; // metres
 
 annotation { "Feature Type Name" : "Capstan Rope",
              "Feature Type Description" : "Closed rope loop of a two-roller capstan: a spiral on each roller joined by two tangent lines, optionally around idlers. Rollers may be parallel or at an angle." }
@@ -225,7 +227,7 @@ function spiralElement(roller is map, field is string, offset is ValueWithUnits,
         };
 }
 
-/** Idlers: the rope runs on the selected surface (plus rope radius) at the middle of the face. */
+/** Idlers: the rope runs on the selected surface (plus rope radius); heights come from solveLayout. */
 function idlerElements(context is Context, items is array, queryKey is string, flipKey is string, field is string,
         ropeRadius is number) returns array
 {
@@ -328,15 +330,22 @@ function matchTurns(requested is number, fraction is number) returns number
 
 /**
  * Spirals are centred on their rollers, so the line contact heights depend on the loop counts and
- * the loop counts depend on where the lines touch. Iterate until both agree. Returns, per element,
- * where its wrap starts (radial, z) and how many turns it makes.
+ * the loop counts depend on where the lines touch. Idler heights follow the rope's trajectory.
+ * Iterate until everything agrees. Returns, per element, where its wrap starts (radial, z), how
+ * many turns it makes and how far it rises along its axis.
  */
 function solveLayout(elements is array) returns array
 {
     const count = size(elements);
     var turns = [];
+    var idlerStart = []; // rope heights on each idler (unused for spirals)
+    var idlerEnd = [];
     for (var element in elements)
+    {
         turns = append(turns, element.isSpiral ? element.loops : 0);
+        idlerStart = append(idlerStart, element.centre);
+        idlerEnd = append(idlerEnd, element.centre);
+    }
 
     var layout = [];
     for (var iteration = 0; iteration < LAYOUT_ITERATIONS; iteration += 1)
@@ -345,9 +354,17 @@ function solveLayout(elements is array) returns array
         var endZ = [];
         for (var i = 0; i < count; i += 1)
         {
-            const start = elements[i].centre - elements[i].lead * turns[i] / 2;
-            startZ = append(startZ, start);
-            endZ = append(endZ, start + elements[i].lead * turns[i]);
+            if (elements[i].isSpiral)
+            {
+                const start = elements[i].centre - elements[i].lead * turns[i] / 2;
+                startZ = append(startZ, start);
+                endZ = append(endZ, start + elements[i].lead * turns[i]);
+            }
+            else
+            {
+                startZ = append(startZ, idlerStart[i]);
+                endZ = append(endZ, idlerEnd[i]);
+            }
         }
         var lines = [];
         for (var i = 0; i < count; i += 1)
@@ -355,31 +372,76 @@ function solveLayout(elements is array) returns array
             const j = (i + 1) % count;
             lines = append(lines, ropeLine(elements[i], endZ[i], elements[j], startZ[j]));
         }
+        var arrivePoints = [];
+        var leavePoints = [];
+        for (var i = 0; i < count; i += 1)
+        {
+            arrivePoints = append(arrivePoints, surfacePoint(elements[i].roller, lines[(i + count - 1) % count].toRadial, startZ[i]));
+            leavePoints = append(leavePoints, surfacePoint(elements[i].roller, lines[i].fromRadial, endZ[i]));
+        }
 
         layout = [];
-        var change = 0;
+        var turnChange = 0;
+        var heightChange = 0;
         for (var i = 0; i < count; i += 1)
         {
             const arriving = lines[(i + count - 1) % count].toRadial;
             const fraction = turnFraction(elements[i].roller.axis, arriving, lines[i].fromRadial, elements[i].sigma);
             const newTurns = elements[i].isSpiral ? matchTurns(elements[i].loops, fraction) : fraction;
-            change += abs(newTurns - turns[i]);
+            turnChange += abs(newTurns - turns[i]);
             // Spiral heights were laid out with the old count; an idler's arc does not move its heights.
-            layout = append(layout, { "radial" : arriving, "startZ" : startZ[i], "turns" : elements[i].isSpiral ? turns[i] : newTurns });
+            layout = append(layout, {
+                        "radial" : arriving, "startZ" : startZ[i], "rise" : endZ[i] - startZ[i],
+                        "turns" : elements[i].isSpiral ? turns[i] : newTurns
+                    });
             turns[i] = newTurns;
+            if (!elements[i].isSpiral)
+            {
+                const heights = idlerHeights(elements[i].roller, leavePoints[(i + count - 1) % count], arrivePoints[i],
+                    leavePoints[i], arrivePoints[(i + 1) % count], newTurns);
+                heightChange += abs(heights[0] - idlerStart[i]) + abs(heights[1] - idlerEnd[i]);
+                idlerStart[i] = heights[0];
+                idlerEnd[i] = heights[1];
+            }
         }
-        if (change < TURNS_TOLERANCE)
+        if (turnChange < TURNS_TOLERANCE && heightChange < HEIGHT_TOLERANCE)
             break;
     }
     return layout;
+}
+
+/**
+ * Rope heights where it arrives on and leaves an idler, so that the rope runs straight when the
+ * idler's cylinder is unrolled: it keeps the same slope along the idler axis on the incoming line,
+ * around the idler and on the outgoing line (the path a tight rope takes around a post).
+ */
+function idlerHeights(roller is map, before is Vector, arrive is Vector, leave is Vector, after is Vector, turns is number) returns array
+{
+    const axis = roller.axis;
+    const inRun = flatLength(arrive - before, axis);
+    const arc = 2 * PI * roller.radius * turns;
+    const outRun = flatLength(after - leave, axis);
+    const total = inRun + arc + outRun;
+    const heightBefore = dot(before - roller.origin, axis);
+    const heightAfter = dot(after - roller.origin, axis);
+    if (total < LENGTH_TOLERANCE)
+        return [heightBefore, heightBefore];
+    return [heightBefore + (heightAfter - heightBefore) * inRun / total,
+            heightBefore + (heightAfter - heightBefore) * (inRun + arc) / total];
+}
+
+/** Length of a vector across an axis (its axial part removed). */
+function flatLength(v is Vector, axis is Vector) returns number
+{
+    return norm(v - axis * dot(v, axis));
 }
 
 // ---------------------------------------------------------------------------------------------
 // Spline points
 // ---------------------------------------------------------------------------------------------
 
-/** Points along one wrap from where the rope arrives, `turns` turns long. */
-function wrapPoints(element is map, radial is Vector, startZ is number, turns is number) returns array
+/** Points along one wrap from where the rope arrives, `turns` turns long, rising `rise` along the axis. */
+function wrapPoints(element is map, radial is Vector, startZ is number, turns is number, rise is number) returns array
 {
     const roller = element.roller;
     const segments = ceil(turns * SAMPLES_PER_TURN);
@@ -389,7 +451,7 @@ function wrapPoints(element is map, radial is Vector, startZ is number, turns is
         const s = turns * i / segments;
         const angle = 2 * PI * element.sigma * s * radian;
         const direction = radial * cos(angle) + cross(roller.axis, radial) * sin(angle);
-        points = append(points, surfacePoint(roller, direction, startZ + element.lead * s));
+        points = append(points, surfacePoint(roller, direction, startZ + rise * i / segments));
     }
     return points;
 }
@@ -416,7 +478,7 @@ function ropePoints(elements is array, layout is array) returns array
     for (var i = 0; i < count; i += 1)
     {
         smallestRadius = min(smallestRadius, elements[i].roller.radius);
-        wraps = append(wraps, wrapPoints(elements[i], layout[i].radial, layout[i].startZ, layout[i].turns));
+        wraps = append(wraps, wrapPoints(elements[i], layout[i].radial, layout[i].startZ, layout[i].turns, layout[i].rise));
     }
     const spacing = 2 * PI * smallestRadius / SAMPLES_PER_TURN;
 
