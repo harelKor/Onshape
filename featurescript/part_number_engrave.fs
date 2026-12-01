@@ -6,7 +6,8 @@ import(path : "onshape/std/common.fs", version : "3112.0");
 // 3D printed parts (spacers, pulleys) can be sorted after printing.
 // AutoCount numbers the faces instead: Text becomes a prefix, and the faces get
 // <prefix>1, <prefix>2, ... (or from Start at) in the order of the face list (drag rows to reorder).
-// Each row can add L / R and its own text after its number (2L, 4R, 3Lbrace).
+// Each row can add L / R and its own text after its number (2L, 4R, 3Lbrace); an L / R row can
+// reuse the previous number (2R, 2L).
 // Fillet inner edges rounds the floor of the letters.
 
 export enum EngraveFont
@@ -105,6 +106,13 @@ export const partNumberEngrave = defineFeature(function(context is Context, id i
                 annotation { "Name" : "Right", "Default" : false, "Description" : "Adds R right after this face's number (4R)." }
                 item.right is boolean;
 
+                if (item.left || item.right)
+                {
+                    annotation { "Name" : "Same number as previous", "Default" : false,
+                                 "Description" : "Don't count up: reuse the previous face's number, so 2R can be followed by 2L." }
+                    item.sameNumber is boolean;
+                }
+
                 annotation { "Name" : "Extra text", "Default" : "", "Description" : "Added at the end of this face's label only." }
                 item.extra is string;
             }
@@ -180,7 +188,7 @@ export const partNumberEngrave = defineFeature(function(context is Context, id i
             const part = evaluateQuery(context, qOwnerBody(face))[0];
 
             var faceDefinition = definition;
-            faceDefinition.text = definition.autoCount ? definition.text ~ (definition.startAt + i) ~ faces[i].suffix : definition.text;
+            faceDefinition.text = definition.autoCount ? definition.text ~ faces[i].number ~ faces[i].suffix : definition.text;
             if (glyphs[faceDefinition.text] == undefined)
                 glyphs[faceDefinition.text] = measureText(context, id + ("measure" ~ size(glyphs)), faceDefinition.text, font);
             const glyph = glyphs[faceDefinition.text];
@@ -253,8 +261,9 @@ export function engraveEditLogic(context is Context, id is Id, oldDefinition is 
 }
 
 /**
- * The faces to engrave, in numbering order, each with what goes after its number
+ * The faces to engrave, in numbering order, each with its number and what goes after it
  * (L / R, then its extra text). Empty AutoCount rows are skipped and take no number.
+ * An L / R row with Same number as previous reuses the last number instead of counting up.
  */
 function selectedFaces(context is Context, definition is map) returns array
 {
@@ -262,16 +271,25 @@ function selectedFaces(context is Context, definition is map) returns array
     if (!definition.autoCount)
     {
         for (var face in evaluateQuery(context, definition.faces))
-            faces = append(faces, { "face" : face, "suffix" : "" });
+            faces = append(faces, { "face" : face, "number" : undefined, "suffix" : "" });
         return faces;
     }
+    var number = undefined;
     for (var item in definition.numberedFaces)
     {
         // `== true` / `is string`: rows saved before these options existed have no value for them.
+        const sided = item.left == true || item.right == true;
         const suffix = (item.left == true ? "L" : "") ~ (item.right == true ? "R" : "") ~
             (item.extra is string ? item.extra : "");
         for (var face in evaluateQuery(context, item.face))
-            faces = append(faces, { "face" : face, "suffix" : suffix });
+        {
+            // The first face always gets Start at, even if it asks to reuse a number.
+            if (number == undefined)
+                number = definition.startAt;
+            else if (!(sided && item.sameNumber == true))
+                number += 1;
+            faces = append(faces, { "face" : face, "number" : number, "suffix" : suffix });
+        }
     }
     return faces;
 }
