@@ -38,6 +38,7 @@ export const fillHole = defineFeature(function(context is Context, id is Id, def
 
         var holeIndex = 0;
         var failed = [];
+        var lastError = "";
         for (var body in bodies)
         {
             const bodyFaces = qIntersection([definition.faces, qOwnedByBody(body, EntityType.FACE)]);
@@ -52,6 +53,7 @@ export const fillHole = defineFeature(function(context is Context, id is Id, def
                 catch (error)
                 {
                     failed = append(failed, qUnion(holeFaces));
+                    lastError = describeError(error);
                     const leftovers = qCreatedBy(holeId, EntityType.BODY);
                     if (!isQueryEmpty(context, leftovers))
                         opDeleteBodies(context, holeId + "cleanup", { "entities" : leftovers });
@@ -60,17 +62,30 @@ export const fillHole = defineFeature(function(context is Context, id is Id, def
         }
 
         if (size(failed) == holeIndex)
-            throw regenError("Couldn't close the selected faces into a fill. Check they are the inside of a hole or cut.",
+            throw regenError("Couldn't fill the selected faces (" ~ lastError ~ "). Check they are the inside of a hole or cut.",
                 ["faces"], qUnion(failed));
         if (size(failed) > 0)
         {
             setErrorEntities(context, id, { "entities" : qUnion(failed) });
-            reportFeatureWarning(context, id, "Some holes couldn't be filled (shown in red).");
+            reportFeatureWarning(context, id, "Some holes couldn't be filled (shown in red): " ~ lastError);
         }
     }, { "merge" : true });
 
 /** Copy the faces, cap every open loop, enclose into a plug and merge it with the owner body. */
 function fillOneHole(context is Context, id is Id, faces is Query, body is Query, merge is boolean)
+{
+    const step = new box("copy faces");
+    try
+    {
+        fillSteps(context, id, faces, body, merge, step);
+    }
+    catch (error)
+    {
+        throw step[] ~ ": " ~ describeError(error);
+    }
+}
+
+function fillSteps(context is Context, id is Id, faces is Query, body is Query, merge is boolean, step is box)
 {
     opExtractSurface(context, id + "extract", { "faces" : faces, "offset" : 0 * meter });
 
@@ -80,6 +95,7 @@ function fillOneHole(context is Context, id is Id, faces is Query, body is Query
         throw "Selected faces have no open edges";
 
     // Caps live under id + "cap" so qCreatedBy(id + "cap") finds them all.
+    step[] = "cap openings";
     for (var i = 0; i < size(loops); i += 1)
     {
         opFillSurface(context, id + "cap" + ("loop" ~ i), {
@@ -90,6 +106,7 @@ function fillOneHole(context is Context, id is Id, faces is Query, body is Query
                 });
     }
 
+    step[] = "enclose";
     opEnclose(context, id + "enclose", {
                 "entities" : qUnion([qCreatedBy(id + "extract", EntityType.BODY), qCreatedBy(id + "cap", EntityType.BODY)])
             });
@@ -97,8 +114,10 @@ function fillOneHole(context is Context, id is Id, faces is Query, body is Query
     if (isQueryEmpty(context, plug))
         throw "Enclose made no solid";
 
+    step[] = "delete helpers";
     deleteHelpers(context, id);
 
+    step[] = "merge";
     if (merge)
     {
         opBoolean(context, id + "merge", {
@@ -115,4 +134,12 @@ function deleteHelpers(context is Context, id is Id)
         BodyType.SHEET);
     if (!isQueryEmpty(context, sheets))
         opDeleteBodies(context, id + "deleteHelpers", { "entities" : sheets });
+}
+
+/** Readable text for a caught error (an op's error map or a thrown string). */
+function describeError(error) returns string
+{
+    if (error is map && error.message != undefined)
+        return toString(error.message);
+    return toString(error);
 }
