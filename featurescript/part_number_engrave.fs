@@ -188,7 +188,7 @@ export const partNumberEngrave = defineFeature(function(context is Context, id i
             const part = evaluateQuery(context, qOwnerBody(face))[0];
 
             var faceDefinition = definition;
-            faceDefinition.text = definition.autoCount ? definition.text ~ faces[i].number ~ faces[i].suffix : definition.text;
+            faceDefinition.text = definition.autoCount ? definition.text ~ faces[i].count ~ faces[i].suffix : definition.text;
             if (glyphs[faceDefinition.text] == undefined)
                 glyphs[faceDefinition.text] = measureText(context, id + ("measure" ~ size(glyphs)), faceDefinition.text, font);
             const glyph = glyphs[faceDefinition.text];
@@ -271,10 +271,10 @@ function selectedFaces(context is Context, definition is map) returns array
     if (!definition.autoCount)
     {
         for (var face in evaluateQuery(context, definition.faces))
-            faces = append(faces, { "face" : face, "number" : undefined, "suffix" : "" });
+            faces = append(faces, { "face" : face, "count" : undefined, "suffix" : "" });
         return faces;
     }
-    var number = undefined;
+    var count = undefined;
     for (var item in definition.numberedFaces)
     {
         // `== true` / `is string`: rows saved before these options existed have no value for them.
@@ -284,11 +284,11 @@ function selectedFaces(context is Context, definition is map) returns array
         for (var face in evaluateQuery(context, item.face))
         {
             // The first face always gets Start at, even if it asks to reuse a number.
-            if (number == undefined)
-                number = definition.startAt;
+            if (count == undefined)
+                count = definition.startAt;
             else if (!(sided && item.sameNumber == true))
-                number += 1;
-            faces = append(faces, { "face" : face, "number" : number, "suffix" : suffix });
+                count += 1;
+            faces = append(faces, { "face" : face, "count" : count, "suffix" : suffix });
         }
     }
     return faces;
