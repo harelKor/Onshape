@@ -6,6 +6,7 @@ import(path : "onshape/std/common.fs", version : "3112.0");
 // 3D printed parts (spacers, pulleys) can be sorted after printing.
 // AutoCount numbers the faces instead: Text becomes a prefix, and the faces get
 // <prefix>1, <prefix>2, ... (or from Start at) in the order of the face list (drag rows to reorder).
+// Each row can add L / R and its own text after its number (2L, 4R, 3Lbrace).
 // Fillet inner edges rounds the floor of the letters.
 
 export enum EngraveFont
@@ -97,6 +98,15 @@ export const partNumberEngrave = defineFeature(function(context is Context, id i
                 annotation { "Name" : "Face", "MaxNumberOfPicks" : 1,
                              "Filter" : EntityType.FACE && (GeometryType.PLANE || GeometryType.CYLINDER) && ConstructionObject.NO && SketchObject.NO }
                 item.face is Query;
+
+                annotation { "Name" : "Left", "Default" : false, "Description" : "Adds L right after this face's number (2L)." }
+                item.left is boolean;
+
+                annotation { "Name" : "Right", "Default" : false, "Description" : "Adds R right after this face's number (4R)." }
+                item.right is boolean;
+
+                annotation { "Name" : "Extra text", "Default" : "", "Description" : "Added at the end of this face's label only." }
+                item.extra is string;
             }
 
             annotation { "Name" : "Start at", "Description" : "Number engraved on the first face; the rest count up from it." }
@@ -166,11 +176,11 @@ export const partNumberEngrave = defineFeature(function(context is Context, id i
         var surfaces = [];
         for (var i = 0; i < size(faces); i += 1)
         {
-            const face = faces[i];
+            const face = faces[i].face;
             const part = evaluateQuery(context, qOwnerBody(face))[0];
 
             var faceDefinition = definition;
-            faceDefinition.text = definition.autoCount ? definition.text ~ (definition.startAt + i) : definition.text;
+            faceDefinition.text = definition.autoCount ? definition.text ~ (definition.startAt + i) ~ faces[i].suffix : definition.text;
             if (glyphs[faceDefinition.text] == undefined)
                 glyphs[faceDefinition.text] = measureText(context, id + ("measure" ~ size(glyphs)), faceDefinition.text, font);
             const glyph = glyphs[faceDefinition.text];
@@ -242,14 +252,27 @@ export function engraveEditLogic(context is Context, id is Id, oldDefinition is 
     return definition;
 }
 
-/** The faces to engrave, in numbering order. Empty AutoCount rows are skipped and take no number. */
+/**
+ * The faces to engrave, in numbering order, each with what goes after its number
+ * (L / R, then its extra text). Empty AutoCount rows are skipped and take no number.
+ */
 function selectedFaces(context is Context, definition is map) returns array
 {
-    if (!definition.autoCount)
-        return evaluateQuery(context, definition.faces);
     var faces = [];
+    if (!definition.autoCount)
+    {
+        for (var face in evaluateQuery(context, definition.faces))
+            faces = append(faces, { "face" : face, "suffix" : "" });
+        return faces;
+    }
     for (var item in definition.numberedFaces)
-        faces = concatenateArrays([faces, evaluateQuery(context, item.face)]);
+    {
+        // `== true` / `is string`: rows saved before these options existed have no value for them.
+        const suffix = (item.left == true ? "L" : "") ~ (item.right == true ? "R" : "") ~
+            (item.extra is string ? item.extra : "");
+        for (var face in evaluateQuery(context, item.face))
+            faces = append(faces, { "face" : face, "suffix" : suffix });
+    }
     return faces;
 }
 
