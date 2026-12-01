@@ -312,10 +312,43 @@ def push_feature_studio(url: str, file: str) -> dict:
         "sourceMicroversion": current.get("sourceMicroversion"),
         "rejectMicroversionSkew": False,
     }
-    result = c.write("POST", f"/featurestudios/{ref.dwvme}", ref, body)
-    notices = result.get("notices") if isinstance(result, dict) else None
+    c.write("POST", f"/featurestudios/{ref.dwvme}", ref, body)
     return {"pushed": str(path.relative_to(REPO_ROOT)), "stdVersion": header and header.group(),
-            "notices": notices or []}
+            **_compile_status(c, ref, source)}
+
+
+_EXPORTED_FEATURE_RE = re.compile(r"^export\s+const\s+(\w+)\s*=\s*defineFeature\b", re.M)
+
+
+def _compile_status(c: Client, ref, source: str) -> dict:
+    """Whether the Feature Studio compiled after a push.
+
+    The save response carries no compile errors, so this checks the result instead: a studio
+    that compiles has a feature spec for every exported feature, built from the element's
+    current microversion. A studio with errors has no spec for it, or only one from the last
+    version that compiled. Onshape's REST API doesn't return the error messages themselves.
+    """
+    expected = _EXPORTED_FEATURE_RE.findall(source)
+    if not expected:
+        return {"compiled": None,
+                "compileNote": "No exported defineFeature to check against; open the Feature Studio to see errors."}
+
+    elements = c.request("GET", f"/documents/{ref.dwvm}/elements", {"elementId": ref.eid}) or []
+    microversion = elements[0].get("microversionId") if elements else None
+    specs = c.request("GET", f"/featurestudios/{ref.dwvme}/featurespecs").get("featureSpecs") or []
+    built = {}
+    for spec in specs:
+        m = spec.get("message", spec)
+        built[m.get("featureType")] = m.get("sourceMicroversionId")
+
+    missing = [f for f in expected if f not in built]
+    stale = [f for f in expected if f in built and microversion and built[f] != microversion]
+    if missing or stale:
+        return {"compiled": False,
+                "compileNote": "The Feature Studio has errors (no up-to-date spec for "
+                               + ", ".join(missing + stale)
+                               + "). Open it in Onshape to read them; the API doesn't return the messages."}
+    return {"compiled": True, "features": expected}
 
 
 def api_usage() -> dict:

@@ -111,7 +111,8 @@ def add_feature(url: str, feature: dict) -> dict:
 @mcp.tool()
 def push_feature_studio(url: str, file: str) -> dict:
     """Replace a Feature Studio's code with a local file from featurescript/ (std version is matched
-    to the target automatically). claude/ workspaces or unguarded library documents only."""
+    to the target automatically). claude/ workspaces or unguarded library documents only.
+    Returns `compiled`: true / false (has errors; open the studio to read them) / null (can't tell)."""
     return ops.push_feature_studio(url, file)
 
 
