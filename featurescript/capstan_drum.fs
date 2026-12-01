@@ -11,8 +11,8 @@ import(path : "onshape/std/common.fs", version : "3132.0");
  *  2. Flanges (optional): a lip at each end of the rim so the rope can't walk off.
  *  3. Groove: a spiral of rope diameter + clearance, centred on the PD, cut Groove loops turns long
  *     and centred on the middle of the face (plus Axial offset), the same rule Capstan Rope uses.
- *  4. Anchor holes (optional): a radial hole at each end of the groove, down to the axis, for tying
- *     off the rope.
+ *  4. Anchor hole (optional): one radial hole in the groove at its middle, down to the axis, for
+ *     tying off the rope.
  *
  * Align to rope: select the Capstan Rope body (or its path curve in Path only mode). The feature
  * probes where the rope crosses three lines along the drum, 120 degrees apart, and from those heights
@@ -39,7 +39,7 @@ const HOLE_START_CLEARANCE = 0.001; // metres: anchor hole sketch starts this fa
 const LENGTH_SLACK = 1e-6;          // metres: "drum longer than face" warning tolerance
 
 annotation { "Feature Type Name" : "Capstan Drum",
-             "Feature Type Description" : "Turns PD cylinders into capstan drums: rim, spiral rope groove, end flanges and anchor holes. Can align the groove to a Capstan Rope." }
+             "Feature Type Description" : "Turns PD cylinders into capstan drums: rim, spiral rope groove, end flanges and an anchor hole. Can align the groove to a Capstan Rope." }
 export const capstanDrum = defineFeature(function(context is Context, id is Id, definition is map)
     precondition
     {
@@ -88,7 +88,7 @@ export const capstanDrum = defineFeature(function(context is Context, id is Id, 
             isLength(definition.flangeWidth, FLANGE_WIDTH_BOUNDS);
         }
 
-        annotation { "Name" : "Rope anchor holes", "Description" : "Radial hole at each end of the groove, down to the axis" }
+        annotation { "Name" : "Rope anchor hole", "Description" : "One radial hole in the groove at its middle, down to the axis" }
         definition.anchorHoles is boolean;
         if (definition.anchorHoles)
         {
@@ -216,7 +216,7 @@ function positiveMod(value is number, period is number) returns number
     return value - floor(value / period) * period;
 }
 
-/** Rim, flanges, groove and anchor holes for one drum, on the part that owns its PD face. */
+/** Rim, flanges, groove and anchor hole for one drum, on the part that owns its PD face. */
 function buildDrum(context is Context, id is Id, definition is map, drum is map, pitch is number, grooveRadius is number)
 {
     const roller = drum.roller;
@@ -269,16 +269,12 @@ function buildDrum(context is Context, id is Id, definition is map, drum is map,
         throw regenError("Could not make the groove. Try a larger Gap between loops or smaller Groove clearance.", ["clearance"]);
     var removed = [qCreatedBy(id + "groove", EntityType.BODY)];
 
-    // 4. Anchor holes at both groove ends.
+    // 4. One anchor hole in the groove at its middle turn (z = drum.centre).
     if (definition.anchorHoles)
     {
-        const ends = [[0, grooveStart], [drum.loops, grooveStart + drum.hand * pitch * drum.loops]];
-        for (var j = 0; j < size(ends); j += 1)
-        {
-            const radial = radialAt(roller, 2 * PI * ends[j][0] * radian);
-            removed = append(removed, radialHole(context, id + ("hole" ~ j), roller, radial, ends[j][1],
-                        outerRadius + HOLE_START_CLEARANCE, definition.holeDiameter));
-        }
+        const radial = radialAt(roller, 2 * PI * (drum.loops / 2) * radian);
+        removed = append(removed, radialHole(context, id + "hole", roller, radial, drum.centre,
+                    outerRadius + HOLE_START_CLEARANCE, definition.holeDiameter));
     }
 
     opBoolean(context, id + "cut", {
