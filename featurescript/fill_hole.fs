@@ -79,12 +79,15 @@ function fillOneHole(context is Context, id is Id, faces is Query, body is Query
     if (size(loops) == 0)
         throw "Selected faces have no open edges";
 
+    // Caps live under id + "cap" so qCreatedBy(id + "cap") finds them all.
     for (var i = 0; i < size(loops); i += 1)
     {
-        var continuity = [];
-        for (var edge in loops[i])
-            continuity = append(continuity, GeometricContinuity.G0);
-        opFillSurface(context, id + ("cap" ~ i), { "edges" : qUnion(loops[i]), "edgesG" : continuity });
+        opFillSurface(context, id + "cap" + ("loop" ~ i), {
+                    "edgesG0" : qUnion(loops[i]),
+                    "edgesG1" : qNothing(),
+                    "edgesG2" : qNothing(),
+                    "guideVertices" : qNothing()
+                });
     }
 
     opEnclose(context, id + "enclose", {
