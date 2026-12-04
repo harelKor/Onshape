@@ -168,17 +168,17 @@ function cutSteps(context is Context, id is Id, definition is map, step is box)
     const firstSign = definition.flip ? -1 : 1;
     for (var sign in [1, -1])
     {
-        var end = { "type" : undefined };
+        var end = { "kind" : undefined };
         if (sign == firstSign)
         {
             step[] = "extend first direction";
-            end = { "type" : definition.endType, "depth" : definition.depth, "entity" : definition.endEntity };
+            end = { "kind" : definition.endType, "depth" : definition.depth, "entity" : definition.endEntity };
         }
         else
         {
             step[] = "extend second direction";
             if (definition.hasSecondDirection)
-                end = { "type" : definition.secondEndType, "depth" : definition.secondDepth, "entity" : definition.secondEndEntity };
+                end = { "kind" : definition.secondEndType, "depth" : definition.secondDepth, "entity" : definition.secondEndEntity };
         }
 
         const caps = facesOfTool(context, tool, axis, sign);
@@ -205,18 +205,18 @@ function cutSteps(context is Context, id is Id, definition is map, step is box)
 
 /**
  * How far to push one end cap out along its outward normal.
- * end.type undefined (no direction on this side) gives just the clearance offset.
+ * end.kind undefined (no direction on this side) gives just the clearance offset.
  */
 function endDistance(context is Context, end is map, cap is Query, targets is Query, offset is ValueWithUnits) returns ValueWithUnits
 {
-    if (end.type == undefined)
+    if (end.kind == undefined)
         return offset;
-    if (end.type == ClearanceCutEnd.BLIND)
+    if (end.kind == ClearanceCutEnd.BLIND)
         return end.depth;
 
     const capPlane = evFaceTangentPlane(context, { "face" : cap, "parameter" : vector(0.5, 0.5) });
     const frame = coordSystem(capPlane.origin, perpendicularVector(capPlane.normal), capPlane.normal);
-    if (end.type == ClearanceCutEnd.THROUGH_ALL)
+    if (end.kind == ClearanceCutEnd.THROUGH_ALL)
     {
         const reach = evBox3d(context, { "topology" : targets, "cSys" : frame, "tight" : true }).maxCorner[2];
         return max(offset, reach + THROUGH_MARGIN);
