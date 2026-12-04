@@ -11,21 +11,25 @@ import(path : "onshape/std/common.fs", version : "3132.0");
  *  1. The faces are copied as a surface; each open end of the ring is capped with a fill surface
  *     and the copy is enclosed into a solid with exactly that shape.
  *  2. The side walls are pushed out by the offset (the clearance all around).
- *  3. The two ends are pushed out: through the whole target ("Through all"), or just by the offset
- *     plus "Extend ends" ("Selected faces only").
+ *  3. The ends are pushed out like a normal extrude: one direction (flip to choose which end) with
+ *     an end type — Blind (depth past the end of the faces), Up to vertex / face, or Through all —
+ *     and optionally a second direction for the other end. An end with no direction set only gets
+ *     the clearance offset.
  *  4. That tool is subtracted from the parts to cut. The selected part is never changed.
  */
 
-export enum ClearanceCutExtent
+export enum ClearanceCutEnd
 {
+    annotation { "Name" : "Blind" }
+    BLIND,
+    annotation { "Name" : "Up to vertex / face" }
+    UP_TO,
     annotation { "Name" : "Through all" }
-    THROUGH_ALL,
-    annotation { "Name" : "Selected faces only" }
-    FACES
+    THROUGH_ALL
 }
 
 const OFFSET_BOUNDS = { (meter) : [0, 0.0003, 0.05], (millimeter) : 0.3, (inch) : 0.012 } as LengthBoundSpec;
-const EXTEND_BOUNDS = { (meter) : [0, 0, 1], (millimeter) : 0, (inch) : 0 } as LengthBoundSpec;
+const DEPTH_BOUNDS = { (meter) : [0, 0.01, 10], (millimeter) : 10, (inch) : 0.4 } as LengthBoundSpec;
 
 /** Extra length past the target's far side for "Through all", so the cut never leaves a skin. */
 const THROUGH_MARGIN = 1 * millimeter;
@@ -48,13 +52,44 @@ export const clearanceCut = defineFeature(function(context is Context, id is Id,
         annotation { "Name" : "Offset", "Description" : "Clearance added all around the shape" }
         isLength(definition.offset, OFFSET_BOUNDS);
 
-        annotation { "Name" : "Extent" }
-        definition.extent is ClearanceCutExtent;
+        annotation { "Name" : "End type" }
+        definition.endType is ClearanceCutEnd;
 
-        if (definition.extent == ClearanceCutExtent.FACES)
+        annotation { "Name" : "Opposite direction", "UIHint" : UIHint.OPPOSITE_DIRECTION }
+        definition.flip is boolean;
+
+        if (definition.endType == ClearanceCutEnd.BLIND)
         {
-            annotation { "Name" : "Extend ends", "Description" : "Extra cut depth past both ends of the faces" }
-            isLength(definition.extend, EXTEND_BOUNDS);
+            annotation { "Name" : "Depth", "Description" : "Cut depth past the end of the selected faces" }
+            isLength(definition.depth, DEPTH_BOUNDS);
+        }
+        else if (definition.endType == ClearanceCutEnd.UP_TO)
+        {
+            annotation { "Name" : "Up to entity", "Filter" : EntityType.VERTEX || EntityType.FACE || BodyType.MATE_CONNECTOR,
+                         "MaxNumberOfPicks" : 1 }
+            definition.endEntity is Query;
+        }
+
+        annotation { "Name" : "Second direction", "Description" : "Off: the other end only gets the clearance offset" }
+        definition.hasSecondDirection is boolean;
+
+        if (definition.hasSecondDirection)
+        {
+            annotation { "Name" : "Second end type" }
+            definition.secondEndType is ClearanceCutEnd;
+
+            if (definition.secondEndType == ClearanceCutEnd.BLIND)
+            {
+                annotation { "Name" : "Second depth", "Description" : "Cut depth past the other end of the selected faces" }
+                isLength(definition.secondDepth, DEPTH_BOUNDS);
+            }
+            else if (definition.secondEndType == ClearanceCutEnd.UP_TO)
+            {
+                annotation { "Name" : "Second up to entity",
+                             "Filter" : EntityType.VERTEX || EntityType.FACE || BodyType.MATE_CONNECTOR,
+                             "MaxNumberOfPicks" : 1 }
+                definition.secondEndEntity is Query;
+            }
         }
     }
     {
@@ -62,6 +97,11 @@ export const clearanceCut = defineFeature(function(context is Context, id is Id,
             throw regenError("Select the side faces that go around the shape.", ["faces"]);
         if (isQueryEmpty(context, definition.targets))
             throw regenError("Select the parts to cut.", ["targets"]);
+        if (definition.endType == ClearanceCutEnd.UP_TO && isQueryEmpty(context, definition.endEntity))
+            throw regenError("Select a vertex or face to cut up to.", ["endEntity"]);
+        if (definition.hasSecondDirection && definition.secondEndType == ClearanceCutEnd.UP_TO &&
+            isQueryEmpty(context, definition.secondEndEntity))
+            throw regenError("Select a vertex or face to cut up to.", ["secondEndEntity"]);
 
         const step = new box("copy faces");
         try
@@ -73,7 +113,9 @@ export const clearanceCut = defineFeature(function(context is Context, id is Id,
             throw regenError("Clearance Cut failed at '" ~ step[] ~ "': " ~ describeError(error) ~
                     ". Check the faces form a closed ring around the shape.", ["faces"], definition.faces);
         }
-    }, { "offset" : 0.3 * millimeter, "extent" : ClearanceCutExtent.THROUGH_ALL, "extend" : 0 * meter });
+    }, { "offset" : 0.3 * millimeter, "endType" : ClearanceCutEnd.THROUGH_ALL, "flip" : false, "depth" : 10 * millimeter,
+         "endEntity" : qNothing(), "hasSecondDirection" : false, "secondEndType" : ClearanceCutEnd.BLIND,
+         "secondDepth" : 10 * millimeter, "secondEndEntity" : qNothing() });
 
 function cutSteps(context is Context, id is Id, definition is map, step is box)
 {
@@ -122,26 +164,28 @@ function cutSteps(context is Context, id is Id, definition is map, step is box)
     }
 
     // 3. Push each end out (sign 1: ends facing +axis, -1: ends facing -axis).
-    step[] = "extend ends";
+    //    Direction 1 is the +axis end, or the -axis end when flipped.
+    const firstSign = definition.flip ? -1 : 1;
     for (var sign in [1, -1])
     {
-        const caps = facesOfTool(context, tool, axis, sign);
-        if (size(caps) == 0)
-            continue;
-        const capNormal = faceNormal(context, caps[0]);
-        var distance = definition.offset;
-        if (definition.extent == ClearanceCutExtent.FACES)
+        var end = { "type" : undefined };
+        if (sign == firstSign)
         {
-            distance += definition.extend;
+            step[] = "extend first direction";
+            end = { "type" : definition.endType, "depth" : definition.depth, "entity" : definition.endEntity };
         }
         else
         {
-            const capPoint = evFaceTangentPlane(context, { "face" : caps[0], "parameter" : vector(0.5, 0.5) }).origin;
-            const frame = coordSystem(capPoint, perpendicularVector(capNormal), capNormal);
-            const reach = evBox3d(context, { "topology" : definition.targets, "cSys" : frame, "tight" : true }).maxCorner[2];
-            distance = max(distance, reach + THROUGH_MARGIN);
+            step[] = "extend second direction";
+            if (definition.hasSecondDirection)
+                end = { "type" : definition.secondEndType, "depth" : definition.secondDepth, "entity" : definition.secondEndEntity };
         }
-        if (distance > TOLERANCE.zeroLength * meter)
+
+        const caps = facesOfTool(context, tool, axis, sign);
+        if (size(caps) == 0)
+            continue;
+        const distance = endDistance(context, end, caps[0], definition.targets, definition.offset);
+        if (abs(distance) > TOLERANCE.zeroLength * meter)
         {
             opOffsetFace(context, id + ("extendEnd" ~ (sign > 0 ? "A" : "B")), {
                         "moveFaces" : qUnion(caps),
@@ -157,6 +201,59 @@ function cutSteps(context is Context, id is Id, definition is map, step is box)
                 "targets" : definition.targets,
                 "operationType" : BooleanOperationType.SUBTRACTION
             });
+}
+
+/**
+ * How far to push one end cap out along its outward normal.
+ * end.type undefined (no direction on this side) gives just the clearance offset.
+ */
+function endDistance(context is Context, end is map, cap is Query, targets is Query, offset is ValueWithUnits) returns ValueWithUnits
+{
+    if (end.type == undefined)
+        return offset;
+    if (end.type == ClearanceCutEnd.BLIND)
+        return end.depth;
+
+    const capPlane = evFaceTangentPlane(context, { "face" : cap, "parameter" : vector(0.5, 0.5) });
+    const frame = coordSystem(capPlane.origin, perpendicularVector(capPlane.normal), capPlane.normal);
+    if (end.type == ClearanceCutEnd.THROUGH_ALL)
+    {
+        const reach = evBox3d(context, { "topology" : targets, "cSys" : frame, "tight" : true }).maxCorner[2];
+        return max(offset, reach + THROUGH_MARGIN);
+    }
+    return distanceToEntity(context, end.entity, capPlane.origin, capPlane.normal);
+}
+
+/** Distance along the ray (origin, direction) to a vertex, plane / planar face, mate connector or other face. */
+function distanceToEntity(context is Context, entity is Query, origin is Vector, direction is Vector) returns ValueWithUnits
+{
+    if (!isQueryEmpty(context, qEntityFilter(entity, EntityType.VERTEX)))
+        return dot(evVertexPoint(context, { "vertex" : entity }) - origin, direction);
+
+    var target = undefined;
+    if (!isQueryEmpty(context, qBodyType(entity, BodyType.MATE_CONNECTOR)))
+    {
+        const connector = evMateConnector(context, { "mateConnector" : entity });
+        target = plane(connector.origin, connector.zAxis);
+    }
+    else
+    {
+        try silent
+        {
+            target = evPlane(context, { "face" : entity });
+        }
+    }
+    if (target != undefined)
+    {
+        const facing = dot(direction, target.normal);
+        if (abs(facing) < TOLERANCE.zeroAngle)
+            throw "the up-to plane is parallel to the cut direction";
+        return dot(target.origin - origin, target.normal) / facing;
+    }
+
+    // Curved face: stop at its nearest point along the direction.
+    const frame = coordSystem(origin, perpendicularVector(direction), direction);
+    return evBox3d(context, { "topology" : entity, "cSys" : frame, "tight" : true }).minCorner[2];
 }
 
 /**
