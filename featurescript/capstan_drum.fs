@@ -8,7 +8,8 @@ import(path : "onshape/std/common.fs", version : "3132.0");
  *
  * For each selected PD cylinder face, on the part that owns it (or on the row's Part to cut, so a
  * reference cylinder can drive the cut of a different part):
- *  1. Rim: material is added from the PD out to PD + 2 x Rim height over the groove length.
+ *  1. Rim: material is added from the PD out to PD + 2 x Rim height over the groove length
+ *     (Rim height 0 adds nothing, so the groove is only cut into the existing part).
  *  2. Flanges (optional): a lip at each end of the rim so the rope can't walk off.
  *  3. Groove: a spiral of rope diameter + clearance, centred on the PD, cut Groove loops turns long
  *     and centred on the middle of the face (plus Axial offset), the same rule Capstan Rope uses.
@@ -24,7 +25,7 @@ import(path : "onshape/std/common.fs", version : "3132.0");
 const ROPE_DIAMETER_BOUNDS = { (meter) : [0.0001, 0.003, 0.05], (millimeter) : 3, (inch) : 0.125 } as LengthBoundSpec;
 const WRAP_GAP_BOUNDS = { (meter) : [0, 0.0005, 0.05], (millimeter) : 0.5, (inch) : 0.02 } as LengthBoundSpec;
 const CLEARANCE_BOUNDS = { (meter) : [0, 0.0003, 0.01], (millimeter) : 0.3, (inch) : 0.012 } as LengthBoundSpec;
-const RIM_BOUNDS = { (meter) : [0.0001, 0.0015, 0.05], (millimeter) : 1.5, (inch) : 0.06 } as LengthBoundSpec;
+const RIM_BOUNDS = { (meter) : [0, 0.0015, 0.05], (millimeter) : 1.5, (inch) : 0.06 } as LengthBoundSpec;
 const FLANGE_HEIGHT_BOUNDS = { (meter) : [0.0001, 0.003, 0.05], (millimeter) : 3, (inch) : 0.125 } as LengthBoundSpec;
 const FLANGE_WIDTH_BOUNDS = { (meter) : [0.0001, 0.002, 0.05], (millimeter) : 2, (inch) : 0.08 } as LengthBoundSpec;
 const HOLE_DIAMETER_BOUNDS = { (meter) : [0.0001, 0.0035, 0.05], (millimeter) : 3.5, (inch) : 0.14 } as LengthBoundSpec;
@@ -79,7 +80,7 @@ export const capstanDrum = defineFeature(function(context is Context, id is Id, 
                      "UIHint" : UIHint.REMEMBER_PREVIOUS_VALUE }
         isLength(definition.clearance, CLEARANCE_BOUNDS);
 
-        annotation { "Name" : "Rim height", "Description" : "Drum outer diameter = PD + 2 x this",
+        annotation { "Name" : "Rim height", "Description" : "Drum outer diameter = PD + 2 x this. 0 = add nothing, only cut the groove into the part",
                      "UIHint" : UIHint.REMEMBER_PREVIOUS_VALUE }
         isLength(definition.rimHeight, RIM_BOUNDS);
 
@@ -231,8 +232,10 @@ function buildDrum(context is Context, id is Id, definition is map, drum is map,
     const rimStart = drum.centre - pitch * (drum.loops + 1) / 2;
     const rimEnd = drum.centre + pitch * (drum.loops + 1) / 2;
 
-    // 1-2. Rim and flanges, added to the part.
-    var added = [drumRing(context, id + "rim", roller, roller.radius, roller.radius + rim, rimStart, rimEnd)];
+    // 1-2. Rim and flanges, added to the part (nothing added when rim is 0 and there are no flanges).
+    var added = [];
+    if (rim > 0)
+        added = append(added, drumRing(context, id + "rim", roller, roller.radius, roller.radius + rim, rimStart, rimEnd));
     var outerStart = rimStart;
     var outerEnd = rimEnd;
     var outerRadius = roller.radius + rim;
@@ -248,10 +251,13 @@ function buildDrum(context is Context, id is Id, definition is map, drum is map,
     }
     if (outerStart < roller.faceStart - LENGTH_SLACK || outerEnd > roller.faceEnd + LENGTH_SLACK)
         reportFeatureWarning(context, id, "The drum is longer than the selected face; it hangs past the face's ends.");
-    opBoolean(context, id + "add", {
-                "tools" : qUnion(added), "targets" : drum.part,
-                "operationType" : BooleanOperationType.UNION, "targetsAndToolsNeedGrouping" : true
-            });
+    if (size(added) > 0)
+    {
+        opBoolean(context, id + "add", {
+                    "tools" : qUnion(added), "targets" : drum.part,
+                    "operationType" : BooleanOperationType.UNION, "targetsAndToolsNeedGrouping" : true
+                });
+    }
 
     // 3. Groove: a spiral starting on angle 0, loops turns long, centred on drum.centre.
     const grooveStart = drum.centre - drum.hand * pitch * drum.loops / 2;
