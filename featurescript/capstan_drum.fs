@@ -6,7 +6,8 @@ import(path : "onshape/std/common.fs", version : "3132.0");
  * Capstan Drum: turns cylinders that stand for a capstan's pitch diameter (PD) into capstan
  * drums. Companion to Capstan Rope.
  *
- * For each selected PD cylinder face, on the part that owns it:
+ * For each selected PD cylinder face, on the part that owns it (or on the row's Part to cut, so a
+ * reference cylinder can drive the cut of a different part):
  *  1. Rim: material is added from the PD out to PD + 2 x Rim height over the groove length.
  *  2. Flanges (optional): a lip at each end of the rim so the rope can't walk off.
  *  3. Groove: a spiral of rope diameter + clearance, centred on the PD, cut Groove loops turns long
@@ -51,6 +52,11 @@ export const capstanDrum = defineFeature(function(context is Context, id is Id, 
             annotation { "Name" : "PD cylinder", "MaxNumberOfPicks" : 1,
                          "Filter" : EntityType.FACE && GeometryType.CYLINDER && ConstructionObject.NO && SketchObject.NO }
             item.face is Query;
+
+            annotation { "Name" : "Part to cut (optional)", "MaxNumberOfPicks" : 1,
+                         "Filter" : EntityType.BODY && BodyType.SOLID,
+                         "Description" : "Rim, groove and hole go into this part instead of the PD cylinder's own body. The PD cylinder can then be a reference (e.g. a surface)." }
+            item.targetPart is Query;
 
             annotation { "Name" : "Groove loops", "Description" : "Make it at least the loops the rope uses + 1" }
             isReal(item.loops, GROOVE_LOOPS_BOUNDS);
@@ -115,12 +121,13 @@ export const capstanDrum = defineFeature(function(context is Context, id is Id, 
         for (var i = 0; i < size(definition.drums); i += 1)
         {
             const item = definition.drums[i];
-            const roller = evDrumFace(context, item.face);
+            const hasTarget = item.targetPart != undefined && !isQueryEmpty(context, item.targetPart);
+            const roller = evDrumFace(context, item.face, hasTarget);
             if (roller.radius <= grooveRadius)
                 throw regenError("PD is too small for this rope.", ["drums", "ropeDiameter"]);
             drums = append(drums, {
                         "roller" : roller,
-                        "part" : qUnion(evaluateQuery(context, qOwnerBody(item.face))),
+                        "part" : qUnion(evaluateQuery(context, hasTarget ? item.targetPart : qOwnerBody(item.face))),
                         "loops" : item.loops,
                         "hand" : item.flipSpiral ? -1 : 1,
                         "centre" : roller.axialMid + item.offset / meter
@@ -176,15 +183,15 @@ export const capstanDrum = defineFeature(function(context is Context, id is Id, 
 // ---------------------------------------------------------------------------------------------
 
 /** Axis, origin, x direction, PD radius and the axial middle and ends of the selected face. */
-function evDrumFace(context is Context, face is Query) returns map
+function evDrumFace(context is Context, face is Query, hasTarget is boolean) returns map
 {
     if (isQueryEmpty(context, face))
         throw regenError("Select a PD cylinder face.", ["drums"]);
     const surface = evSurfaceDefinition(context, { "face" : face });
     if (!(surface is Cylinder))
         throw regenError("Select a cylindrical face.", ["drums"]);
-    if (isQueryEmpty(context, qBodyType(qOwnerBody(face), BodyType.SOLID)))
-        throw regenError("The PD cylinder must be a face of a solid part.", ["drums"]);
+    if (!hasTarget && isQueryEmpty(context, qBodyType(qOwnerBody(face), BodyType.SOLID)))
+        throw regenError("The PD cylinder is not on a solid part: pick a Part to cut for this drum.", ["drums"]);
     const cSys = surface.coordSystem;
     const faceBounds = evBox3d(context, { "topology" : face, "cSys" : cSys, "tight" : true });
     const axis = normalize(cSys.zAxis);
@@ -216,7 +223,7 @@ function positiveMod(value is number, period is number) returns number
     return value - floor(value / period) * period;
 }
 
-/** Rim, flanges, groove and anchor hole for one drum, on the part that owns its PD face. */
+/** Rim, flanges, groove and anchor hole for one drum, on its target part. */
 function buildDrum(context is Context, id is Id, definition is map, drum is map, pitch is number, grooveRadius is number)
 {
     const roller = drum.roller;
