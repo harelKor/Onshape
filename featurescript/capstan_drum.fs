@@ -29,6 +29,7 @@ const RIM_BOUNDS = { (meter) : [0, 0.0015, 0.05], (millimeter) : 1.5, (inch) : 0
 const FLANGE_HEIGHT_BOUNDS = { (meter) : [0.0001, 0.003, 0.05], (millimeter) : 3, (inch) : 0.125 } as LengthBoundSpec;
 const FLANGE_WIDTH_BOUNDS = { (meter) : [0.0001, 0.002, 0.05], (millimeter) : 2, (inch) : 0.08 } as LengthBoundSpec;
 const HOLE_DIAMETER_BOUNDS = { (meter) : [0.0001, 0.0035, 0.05], (millimeter) : 3.5, (inch) : 0.14 } as LengthBoundSpec;
+const ROTATION_BOUNDS = { (degree) : [-360, 0, 360] } as AngleBoundSpec;
 const GROOVE_LOOPS_BOUNDS = { (unitless) : [0.25, 4, 200] } as RealBoundSpec;
 
 // Sampling and tolerances (not user inputs).
@@ -67,6 +68,9 @@ export const capstanDrum = defineFeature(function(context is Context, id is Id, 
 
             annotation { "Name" : "Axial offset", "Description" : "Slides the groove along the drum (0 = centred on the middle of the face)" }
             isLength(item.offset, ZERO_DEFAULT_LENGTH_BOUNDS);
+
+            annotation { "Name" : "Rotate groove ends", "Description" : "Turns the groove's start and end (and the anchor hole) around the drum. The groove slides along its own spiral, so it stays aligned to the rope." }
+            isAngle(item.rotation, ROTATION_BOUNDS);
         }
 
         annotation { "Name" : "Rope diameter", "UIHint" : UIHint.REMEMBER_PREVIOUS_VALUE }
@@ -131,7 +135,8 @@ export const capstanDrum = defineFeature(function(context is Context, id is Id, 
                         "part" : qUnion(evaluateQuery(context, hasTarget ? item.targetPart : qOwnerBody(item.face))),
                         "loops" : item.loops,
                         "hand" : item.flipSpiral ? -1 : 1,
-                        "centre" : roller.axialMid + item.offset / meter
+                        "centre" : roller.axialMid + item.offset / meter,
+                        "startTurn" : item.rotation == undefined ? 0 : item.rotation / (360 * degree)
                     });
         }
 
@@ -168,6 +173,8 @@ export const capstanDrum = defineFeature(function(context is Context, id is Id, 
                 }
             }
 
+            // Rotating the ends slides the groove along its own spiral: start angle and centre move together.
+            drum.centre += drum.hand * pitch * drum.startTurn;
             buildDrum(context, drumId, definition, drum, pitch, grooveRadius);
             report = append(report, note);
         }
@@ -259,14 +266,14 @@ function buildDrum(context is Context, id is Id, definition is map, drum is map,
                 });
     }
 
-    // 3. Groove: a spiral starting on angle 0, loops turns long, centred on drum.centre.
+    // 3. Groove: a spiral starting at angle startTurn (in turns), loops turns long, centred on drum.centre.
     const grooveStart = drum.centre - drum.hand * pitch * drum.loops / 2;
     const segments = ceil(drum.loops * SAMPLES_PER_TURN);
     var points = [];
     for (var i = 0; i <= segments; i += 1)
     {
         const s = drum.loops * i / segments;
-        points = append(points, pointAt(roller, radialAt(roller, 2 * PI * s * radian), roller.radius, grooveStart + drum.hand * pitch * s) * meter);
+        points = append(points, pointAt(roller, radialAt(roller, 2 * PI * (s + drum.startTurn) * radian), roller.radius, grooveStart + drum.hand * pitch * s) * meter);
     }
     opFitSpline(context, id + "groovePath", { "points" : points });
     const path = qCreatedBy(id + "groovePath", EntityType.EDGE);
@@ -285,7 +292,7 @@ function buildDrum(context is Context, id is Id, definition is map, drum is map,
     // 4. One anchor hole in the groove at its middle turn (z = drum.centre).
     if (definition.anchorHoles)
     {
-        const radial = radialAt(roller, 2 * PI * (drum.loops / 2) * radian);
+        const radial = radialAt(roller, 2 * PI * (drum.loops / 2 + drum.startTurn) * radian);
         removed = append(removed, radialHole(context, id + "hole", roller, radial, drum.centre,
                     outerRadius + HOLE_START_CLEARANCE, definition.holeDiameter));
     }
