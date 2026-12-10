@@ -1,5 +1,5 @@
 FeatureScript 2493;
-// The header and std version are placeholders: push_feature_studio rewrites them to match
+// The header and std version are placeholders: the paste copy (or push) takes them from
 // the target Feature Studio, so local files never need manual version bumps.
 import(path : "onshape/std/common.fs", version : "2493.0");
 

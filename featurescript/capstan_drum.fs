@@ -1,5 +1,5 @@
 FeatureScript 3132;
-// Header/std version are rewritten by push_feature_studio to match the target Feature Studio.
+// Header/std version are matched to the target Feature Studio when pasted (or pushed).
 import(path : "onshape/std/common.fs", version : "3132.0");
 
 /**

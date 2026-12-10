@@ -11,7 +11,15 @@ from this project, and do not touch manufacture documents.
 ```
 Claude ──► onshape MCP server (onshape_kit/mcp_server.py) ──► Onshape REST API
 Claude ──► scripts/onshape_cli.py (same code, for batch jobs) ─┘
+Claude ──► in-app browser (Onshape web UI, signed in as the user) — no API calls
 ```
+
+- **FeatureScript goes in through the browser.** Write the file in `featurescript/`, then paste
+  it once into the Feature Studio in the in-app browser and read compile errors there
+  (`new-feature` skill). `push_feature_studio` is the fallback.
+- **Use the browser to check results by eye** (a screenshot of the part studio) instead of
+  `render`, and for UI-only steps. Use the API for data: masses, feature lists, FS queries,
+  materials, batch jobs, and selecting geometry exactly.
 
 - All Onshape access goes through `onshape_kit/client.py`. Never call the API with curl,
   `requests` or ad-hoc code — the client holds the rate limiter, cache and write guard.
@@ -30,15 +38,19 @@ Claude ──► scripts/onshape_cli.py (same code, for batch jobs) ─┘
    whose name doesn't start with `claude/` (except documents listed in
    `guard.unguardedDocuments`). Never work around this. If no branch exists, ask the user to
    create one in Onshape (Branch from the latest version, name it `claude/<task>`) and paste its URL.
+   **The browser has no guard**: before any change in the browser, check the workspace name
+   Onshape shows starts with `claude/` (or the document is unguarded), and stop if it doesn't.
 2. **Change CAD by adding features**, never by editing a student's sketches or features.
    Every change must be something a student can see, tweak, suppress or delete.
-3. **Ask before every write** (materials, features, Feature Studio pushes, versions), stating
+3. **Ask before every write** (materials, features, Feature Studio pastes or pushes, versions,
+   in the API or the browser), stating
    the document, workspace and exactly what will change.
 4. **Rate limit: 10 API calls per rolling minute** (enforced in the client, shared by the MCP
    server and scripts). Onshape also has a yearly per-plan API quota, so:
    - Prefer one FeatureScript query (`run_fs_query`) over many small calls.
    - Don't re-fetch what you already have this session; the cache handles unchanged documents.
-   - Don't trigger rebuilds or renders you don't need. Render only when a visual helps.
+   - Don't trigger rebuilds or renders you don't need. For a visual check, prefer a browser
+     screenshot over `render`.
    - Batch work (whole-robot weight checks, many part studios) goes through `scripts/onshape_cli.py`.
 
 ## Skills
@@ -51,7 +63,7 @@ Use the skill for each workflow — they hold the step-by-step procedures:
 | `lighten` | Suggest or apply plate lightening |
 | `materials` | Find parts without materials and assign team materials |
 | `weight-check` | Total system / robot weight against budgets |
-| `new-feature` | Write or change FeatureScript in `featurescript/` and push it to Onshape |
+| `new-feature` | Write or change FeatureScript in `featurescript/` and paste it into Onshape through the browser |
 | `design-suggest` | Suggest lightening shapes, joints and hardware from `standards/patterns/` |
 | `learn-patterns` | Study team designs the user shares and record their habits in `standards/patterns/` |
 
@@ -61,8 +73,8 @@ Use the skill for each workflow — they hold the step-by-step procedures:
 - Every numeric input is a parameter with a `LengthBoundSpec`/`AngleBoundSpec`; no magic numbers.
 - Use `op*` functions on `id + "subId"` and clean up helper bodies (sketches, tools) before returning.
 - Throw `regenError` with the parameter name when inputs can't work, so the user sees which field.
-- Keep the `FeatureScript NNNN;` header and std import versions as-is locally —
-  `push_feature_studio` rewrites them to match the target Feature Studio.
+- Keep the `FeatureScript NNNN;` header and std import versions as-is locally. The paste copy
+  in `.cache/paste/` (or `push_feature_studio`) takes the target Feature Studio's versions.
 - Read-only analysis snippets for `run_fs_query` live in `featurescript/queries/` as a single
   `function(context is Context, queries is map) { ... }` lambda.
 
