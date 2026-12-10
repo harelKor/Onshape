@@ -76,7 +76,7 @@ const MARGIN = 0.4 * millimeter;       // clear space kept between the text and 
 const MIN_HEIGHT = 1 * millimeter;     // below this nothing prints legibly
 const ON_FACE_TOLERANCE = 1e-6 * meter;
 
-annotation { "Feature Type Name" : "Part Number Engrave",
+annotation { "Feature Type Name" : "Engrave Part Number",
              "Feature Type Description" : "Engrave the part's name (or any text) into flat or cylindrical faces.",
              "Feature Name Template" : "Engrave #text",
              "Editing Logic Function" : "engraveEditLogic" }

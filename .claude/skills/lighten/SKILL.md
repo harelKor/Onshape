@@ -21,7 +21,7 @@ description: Suggest or apply plate lightening (pockets) in an Onshape part stud
 
 ## Which feature
 
-- Truss / Warren / grid / triangle-grid pockets (LT-0, LT-2, LT-3): **PartLighten**
+- Truss / Warren / grid / triangle-grid pockets (LT-0, LT-2, LT-3): **Lighten Plate (Ribs)**
   (`featurescript/part_lighten.fs`), Lightening type *Automatic*. Add it with `add_feature`
   (feature type `lighteningGen`) once its Feature Studio is published; start from the numbers in
   `standards/patterns/lightening.md`.

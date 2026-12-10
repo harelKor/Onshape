@@ -2,7 +2,7 @@
 
 Limits (web width, margins, corner radius) are in `design-rules.md` PL-2…PL-8. This file says
 which **shape** to pick. Two features:
-- `featurescript/part_lighten.fs` — **PartLighten** (team's copy of Evan Fish / 2471's generator).
+- `featurescript/part_lighten.fs` — **Lighten Plate (Ribs)** (team's copy of Evan Fish / 2471's generator).
   *Manual* = ribs along sketch lines. *Automatic* = generated ribs: Truss around holes (LT-0),
   Warren truss (LT-2), Grid (LT-3), Triangle grid (LT-1 alternative). Walls along every edge and a
   ring around every hole come from "Thickness of walls"; webs from "Thickness of ribs".
@@ -24,7 +24,7 @@ which **shape** to pick. Two features:
   - edge margin: about 4 mm (3–6 mm); ring around the big Ø211 bore: 5–7.4 mm
   - pocket corner radius: **2 mm** (some 1.75 mm) — suggests a 4 mm router bit
   - area removed: about half the plate (median 51%, range 8–75%)
-- **Tool:** PartLighten → Automatic → *Truss around holes*. Kepler-like start: walls 4–5 mm,
+- **Tool:** Lighten Plate (Ribs) → Automatic → *Truss around holes*. Kepler-like start: walls 4–5 mm,
   ribs 5 mm (3 mm on 6.7 mm side plates), tool Ø4 mm, node spacing 40–60 mm. Ribs join hole
   centres, outline points and interior points (Delaunay), so check the result and add
   *Extra rib lines* where a load path (PL-8) needs one. Wall and ring are one value, so the
@@ -46,7 +46,7 @@ which **shape** to pick. Two features:
   The webs line up with the load paths between pivots and bolt patterns.
 - **Avoid when:** the plate is mostly holes and bores already — there's no room for a truss.
 - **Numbers:** keep a solid rib along both long edges ≥ PL-3 margin; triangles 30–60° apex.
-- **Tool:** PartLighten → Automatic → *Warren truss (arms)*; truss angle 45–60°. Zigzag nodes sit
+- **Tool:** Lighten Plate (Ribs) → Automatic → *Warren truss (arms)*; truss angle 45–60°. Zigzag nodes sit
   on the bounding box, so tapered arms get partial end bays — add extra rib lines there.
 - **Examples:** _add one_
 
@@ -54,7 +54,7 @@ which **shape** to pick. Two features:
 - **Use when:** plates with a regular bolt grid (e.g. 1/2" or 25 mm hole patterns) — one pocket
   per grid cell keeps the pattern usable.
 - **Avoid when:** there's no grid; hexes remove more material.
-- **Tool:** PartLighten → Automatic → *Grid*; set the cell size to the hole pattern pitch and
+- **Tool:** Lighten Plate (Ribs) → Automatic → *Grid*; set the cell size to the hole pattern pitch and
   *Pattern angle* if the grid isn't square to the longest edge.
 - **Examples:** _add one_
 

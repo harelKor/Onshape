@@ -3,7 +3,9 @@
 Onshape document **Orbit Features**
 (<https://orbit1690.onshape.com/documents/303f1db504253f0f95b74c94>), workspace `claude/autolighten`.
 Tabs were renamed to plain FRC names and sorted into numbered folders on 2026-12-10.
-Tab names only changed; the Feature Type Names shown in the feature list are still the old ones.
+Tab names changed on 2026-12-10. The local `.fs` files (Lighten Plate (Ribs), Engrave Part Number,
+Rectangular Revolve) also have matching Feature Type Names; the other tabs still show their old
+Feature Type Name in the feature list (their code is not in this repo).
 
 | Folder | Tabs (old tab name in brackets) |
 |---|---|

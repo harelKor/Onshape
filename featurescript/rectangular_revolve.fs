@@ -494,7 +494,7 @@ function buildRectangle(context is Context, id is Id, corners is array,
 // Feature
 // ---------------------------------------------------------------------------------------------
 
-annotation { "Feature Type Name" : "RectangularRevolve" }
+annotation { "Feature Type Name" : "Rectangular Revolve" }
 export const rectangleLocalRevolve = defineFeature(function(context is Context,
         id is Id, definition is map)
     precondition

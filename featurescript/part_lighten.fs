@@ -89,7 +89,7 @@ export predicate isSymmetric(definition is map)
     definition.symmetric == true;
 }
 
-annotation {  "Feature Type Name" : "PartLighten",
+annotation {  "Feature Type Name" : "Lighten Plate (Ribs)",
         "Feature Name Template" : "Part Lightening - #ribs Ribs",
         "Feature Type Description" : "Lightens part given selections of lines to create ribs along, or generates the ribs automatically (truss around holes, Warren truss, grid, triangle grid). Checks most cases to produce a machinable part.",
     // "Description Image" : DescriptionNameSpace::BLOB_DATA
