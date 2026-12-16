@@ -63,6 +63,13 @@ const beltDims = {
             name : "RT25" }
     };
 
+/**
+ * The feature name starts with WARNING when the belt is longer or shorter than its path by more than
+ * this. Belts sized with ReCalc's center distances are usually within a few hundredths of a
+ * millimetre (its formula is approximate), so this flags only real rounding.
+ */
+const ROUNDING_WARNING_LENGTH = 0.05 * millimeter;
+
 /** Route edges meeting at a sharper angle than this are not tangent. */
 const ROUTE_TANGENT_TOLERANCE = 0.5 * degree;
 
@@ -405,10 +412,10 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
             featureName = nt ~ "T " ~ beltSize ~ " Belt - " ~ pitchLength;
         }
 
-        //Rounded to a whole number of teeth (by at least 0.01 mm when shown to 2 decimals): say so
-        //in the name, with how much the belt is longer or shorter than the path and, for two
-        //pulleys, the center distance that fits the belt and how far it is from the current one.
-        if (abs(beltLength - pitchLen) >= 0.005 * millimeter)
+        //Rounded to a whole number of teeth by more than ROUNDING_WARNING_LENGTH: say so in the name,
+        //with how much the belt is longer or shorter than the path and, for two pulleys, the center
+        //distance that fits the belt and how far it is from the current one.
+        if (abs(beltLength - pitchLen) > ROUNDING_WARNING_LENGTH)
         {
             featureName = "WARNING " ~ featureName ~ " path, belt " ~ signedMmText(beltLength - pitchLen, 2) ~ "mm";
             if (roundedCenter != undefined)
