@@ -6,8 +6,9 @@
  *
  * Edited By FRC 1690 Orbit — added Automatic rib patterns (truss around holes, Warren truss,
  * grid, triangle grid), and Extrude-style depth options: Opposite direction, Symmetric (Blind)
- * and Second end position. Manual mode and single-ended depths are unchanged, so existing
- * features rebuild the same.
+ * and Second end position; several faces at once; circle and curve ribs (construction geometry
+ * ignored); and "Make smaller" to give picked walls or ribs other thicknesses. One face with
+ * Manual line ribs builds exactly as before, so existing features rebuild the same.
  *
  * How it works: the face is shrunk inward by (wall + tool radius) — that already leaves a wall
  * along every edge and a ring around every hole. Rib bars are then subtracted from that pocket
@@ -24,6 +25,7 @@ const TOOL_BOUNDS = { (inch) : [0.001, 0.125, 300] } as LengthBoundSpec;
 const RIB_BOUNDS = { (inch) : [0.001, 0.2, 300] } as LengthBoundSpec;
 const FILLET_BOUNDS = { (inch) : [0.001, 0.15, 300] } as LengthBoundSpec;
 const DEPTH_BOUNDS = { (inch) : [0.001, 0.15, 300] } as LengthBoundSpec;
+const SMALL_BOUNDS = { (meter) : [0.0001, 0.003, 7.62], (millimeter) : 3, (inch) : 0.125 } as LengthBoundSpec;
 
 // ----- Automatic rib pattern inputs ----- //
 const TRUSS_SPACING_BOUNDS = { (meter) : [0.01, 0.05, 1], (millimeter) : 50, (inch) : 2 } as LengthBoundSpec;
@@ -40,6 +42,9 @@ const FILL_CLEARANCE = 0.6;                       // interior truss nodes keep t
 const MAX_TRUSS_NODES = 250;                      // regen-time safety limit
 const SUPER_TRIANGLE_SCALE = 20;
 const DEGENERATE_DETERMINANT = 1e-14;
+const PARALLEL_TOLERANCE = 1e-6;                  // |cos| between a rib edge and the face normal
+const MIN_CURVE_SAMPLES = 8;                      // points along a curved rib (spline, ellipse)
+const MAX_CURVE_SAMPLES = 64;
 
 export enum LightenBoundingType
 {
@@ -91,7 +96,7 @@ export predicate isSymmetric(definition is map)
 
 annotation {  "Feature Type Name" : "Lighten Plate (Ribs)",
         "Feature Name Template" : "Part Lightening - #ribs Ribs",
-        "Feature Type Description" : "Lightens part given selections of lines to create ribs along, or generates the ribs automatically (truss around holes, Warren truss, grid, triangle grid). Checks most cases to produce a machinable part.",
+        "Feature Type Description" : "Lightens one or more plate faces. Ribs follow sketch lines, arcs, circles and curves, or are generated automatically (truss around holes, Warren truss, grid, triangle grid). Picked walls and ribs can be made thinner. Checks most cases to produce a machinable part.",
     // "Description Image" : DescriptionNameSpace::BLOB_DATA
     }
 export const lighteningGen = defineFeature(function(context is Context, id is Id, definition is map)
@@ -100,7 +105,7 @@ export const lighteningGen = defineFeature(function(context is Context, id is Id
         annotation { "Name" : "Lightening type", "UIHint" : UIHint.HORIZONTAL_ENUM, "Default" : lightenType.MANUAL }
         definition.lighten is lightenType;
 
-        annotation { "Name" : "Face to lighten", "Filter" : EntityType.FACE && GeometryType.PLANE && SketchObject.NO, "MaxNumberOfPicks" : 1 }
+        annotation { "Name" : "Faces to lighten", "Description" : "Every face is lightened with the same settings, each with its own walls", "Filter" : EntityType.FACE && GeometryType.PLANE && SketchObject.NO }
         definition.face is Query;
 
         annotation { "Name" : "Exclude face regions" }
@@ -114,7 +119,7 @@ export const lighteningGen = defineFeature(function(context is Context, id is Id
 
         if (isManual(definition))
         {
-            annotation { "Name" : "Rib lines", "Filter" : EntityType.EDGE && SketchObject.YES }
+            annotation { "Name" : "Rib lines", "Description" : "Lines, arcs, circles or curves. Construction geometry is ignored.", "Filter" : EntityType.EDGE && SketchObject.YES && ConstructionObject.NO }
             definition.locations is Query;
         }
 
@@ -150,7 +155,7 @@ export const lighteningGen = defineFeature(function(context is Context, id is Id
                 isAngle(definition.patternAngle, PATTERN_ANGLE_BOUNDS);
             }
 
-            annotation { "Name" : "Extra rib lines", "Filter" : EntityType.EDGE && SketchObject.YES }
+            annotation { "Name" : "Extra rib lines", "Description" : "Lines, arcs, circles or curves. Construction geometry is ignored.", "Filter" : EntityType.EDGE && SketchObject.YES && ConstructionObject.NO }
             definition.extraLocations is Query;
         }
 
@@ -159,6 +164,37 @@ export const lighteningGen = defineFeature(function(context is Context, id is Id
 
         annotation { "Name" : "Thickness of ribs", "UIHint" : UIHint.REMEMBER_PREVIOUS_VALUE }
         isLength(definition.ribThickness, WALL_BOUNDS);
+
+        annotation { "Name" : "Make smaller", "Description" : "Give some walls or ribs a different thickness" }
+        definition.makeSmaller is boolean;
+
+        if (definition.makeSmaller)
+        {
+            annotation { "Name" : "Walls or ribs", "Description" : "Walls: edges of the faces to lighten (outline or hole edges). Ribs: rib sketch lines, or sketch regions drawn over generated ribs.",
+                        "Filter" : (EntityType.EDGE && ConstructionObject.NO) || (EntityType.FACE && SketchObject.YES && ConstructionObject.NO) }
+            definition.smallEntities is Query;
+
+            annotation { "Name" : "Thickness", "UIHint" : UIHint.REMEMBER_PREVIOUS_VALUE }
+            isLength(definition.smallThickness, SMALL_BOUNDS);
+
+            annotation { "Name" : "Add another size" }
+            definition.addSizes is boolean;
+
+            if (definition.addSizes)
+            {
+                annotation { "Name" : "Other sizes", "Item name" : "size", "Item label template" : "#sizeThickness" }
+                definition.otherSizes is array;
+                for (var item in definition.otherSizes)
+                {
+                    annotation { "Name" : "Walls or ribs",
+                                "Filter" : (EntityType.EDGE && ConstructionObject.NO) || (EntityType.FACE && SketchObject.YES && ConstructionObject.NO) }
+                    item.sizeEntities is Query;
+
+                    annotation { "Name" : "Thickness" }
+                    isLength(item.sizeThickness, SMALL_BOUNDS);
+                }
+            }
+        }
 
         annotation { "Name" : "Overide fillet radius", "Default" : false }
         definition.overide is boolean;
@@ -241,71 +277,133 @@ export const lighteningGen = defineFeature(function(context is Context, id is Id
         }
     }
     {
-        definition.entity = qOwnerBody(definition.face);
-        if (definition.multiple)
-        {
-            definition.entity = definition.entities;
-        }
-        var startVolume = evVolume(context, { "entities" : definition.entity });
         // ----- Rounds Up Tool Radius For Better Machining ----- //
         var toolRad = definition.radius;
         if (!definition.overide)
         {
             toolRad = round((definition.diameter / 2) + (0.01 * inch), 0.001 * inch);
         }
-        // ----- Gets Plane Of Selected Face ----- //
-        const sPlane = evPlane(context, { "face" : definition.face });
-        // ----- Generates Automatic Rib Lines (before any geometry changes, so errors are shown) ----- //
-        definition.autoSegments = [];
-        if (isAuto(definition))
+
+        const faces = evaluateQuery(context, definition.face);
+        if (size(faces) == 0)
         {
-            definition.autoSegments = autoRibSegments(context, definition, sPlane, toolRad);
-            if (size(definition.autoSegments) == 0)
-            {
-                throw regenError("No ribs fit this face with the chosen pattern. Try a smaller size.", [autoPatternParameter(definition)]);
-            }
+            throw regenError("Select a face to lighten.", ["face"]);
         }
-        // ----- Depth Work: how far the cut goes on each side of the face ----- //
-        // "forward" is into the part (or out of it with Opposite direction), "backward" is the second end.
-        const forwardDir = definition.oppositeDirection == true ? sPlane.normal : -sPlane.normal;
-        var depths = { "direction" : forwardDir, "forward" : 0 * meter, "backward" : 0 * meter };
-        if (isSymmetric(definition))
+        const groups = thicknessGroups(definition, toolRad);
+
+        // ----- Measure every face before any geometry changes, so errors point at the right input ----- //
+        var jobs = [];
+        for (var face in faces)
         {
-            depths.forward = definition.depth / 2;
-            depths.backward = definition.depth / 2;
+            var job = definition;
+            job.face = face;
+            job.entity = definition.multiple ? definition.entities : qOwnerBody(face);
+            job.plane = evPlane(context, { "face" : face });
+            job.partOffset = definition.thickness + toolRad;
+            job.depths = cutDepths(context, job);
+            job.ribs = faceRibs(context, job, groups, toolRad);
+            job.walls = wallChanges(context, job, groups);
+            jobs = append(jobs, job);
         }
-        else
+
+        const parts = definition.multiple ? definition.entities : qOwnerBody(definition.face);
+        const startVolume = evVolume(context, { "entities" : parts });
+        const startCount = size(evaluateQuery(context, parts));
+
+        // ----- One pocket tool per face (the first face keeps the original ids), then one cut ----- //
+        var toDelete = new box([]);
+        var warnings = new box([]);
+        var tools = [];
+        var ribCount = 0;
+        for (var i, job in jobs)
         {
-            depths.forward = endDistance(context, definition, forwardDir, definition.endBound, definition.depth,
-                definition.endBoundEntityFace, definition.endBoundEntityVertex, "endBoundEntityFace");
-            if (definition.hasSecondDirection == true)
-            {
-                depths.backward = endDistance(context, definition, -forwardDir, definition.secondEndBound, definition.secondDepth,
-                    definition.secondEndBoundEntityFace, definition.secondEndBoundEntityVertex, "secondEndBoundEntityFace");
-            }
+            tools = append(tools, buildPocketTool(context, faceOpId(id, "", i), job, toolRad, toDelete, warnings));
+            ribCount += size(job.ribs.edges) + size(job.ribs.segments);
         }
-        if (depths.forward + depths.backward < TOLERANCE.zeroLength * meter)
+
+        try
         {
-            throw regenError("Cut depth is zero.", isSymmetric(definition) || definition.endBound == LightenBoundingType.BLIND ? ["depth"] : ["endBound"]);
+            // For sheet metal capability, use booleanBodies
+            booleanBodies(context, id + "booleanFromPart", {
+                        "tools" : qUnion(tools),
+                        "targets" : parts,
+                        "operationType" : BooleanOperationType.SUBTRACTION
+                    });
         }
-        var part = baseOperations(context, id, definition.entity, sPlane, toolRad, definition, depths);
+        catch
+        {
+            throw regenError("Failed to finalize and boolean resulting bodies.");
+        }
+
+        for (var i, job in jobs)
+        {
+            fixPartialWalls(context, faceOpId(id, "fixFaces", i), id + "booleanFromPart", job.plane);
+        }
+
+        opDeleteBodies(context, id + "delete", { "entities" : qUnion(toDelete[]) });
+
         setFeatureComputedParameter(context, id, {
                     "name" : "ribs",
-                    "value" : size(evaluateQuery(context, ribEdgeQuery(definition))) + size(definition.autoSegments)
+                    "value" : ribCount
                 });
+        if (warnings[] != [])
+        {
+            reportFeatureWarning(context, id, warnings[][0]);
+        }
         try silent
         {
-            if (size(evaluateQuery(context, part)) != 1 && !definition.multiple)
+            if (size(evaluateQuery(context, parts)) > startCount && !definition.multiple)
             {
                 reportFeatureWarning(context, id, "Lightening results in more than one part, try adding more ribs or cut a partial depth.");
             }
-            var endVolume = evVolume(context, { "entities" : part });
+            var endVolume = evVolume(context, { "entities" : parts });
             if (!featureHasNonTrivialStatus(context, id))
             {
                 reportFeatureInfo(context, id, "Weight of parts reduced by " ~ roundToPrecision((1 - (endVolume / startVolume)) * 100, 1) ~ "%.");
             }
         }
     });
+
+/**
+ * Operation id for face number `index`. The first face uses the ids the single-face feature used,
+ * so faces and edges that later features reference keep their names.
+ */
+function faceOpId(id is Id, name is string, index is number) returns Id
+{
+    if (name == "")
+        return index == 0 ? id : id + ("face" ~ index);
+    return index == 0 ? id + name : id + (name ~ index);
+}
+
+/**
+ * How far the cut goes on each side of the face: { direction, forward, backward }.
+ * "forward" is into the part (or out of it with Opposite direction), "backward" is the second end.
+ */
+function cutDepths(context is Context, job is map) returns map
+{
+    const forwardDir = job.oppositeDirection == true ? job.plane.normal : -job.plane.normal;
+    var depths = { "direction" : forwardDir, "forward" : 0 * meter, "backward" : 0 * meter };
+    if (isSymmetric(job))
+    {
+        depths.forward = job.depth / 2;
+        depths.backward = job.depth / 2;
+    }
+    else
+    {
+        depths.forward = endDistance(context, job, forwardDir, job.endBound, job.depth,
+            job.endBoundEntityFace, job.endBoundEntityVertex, "endBoundEntityFace");
+        if (job.hasSecondDirection == true)
+        {
+            depths.backward = endDistance(context, job, -forwardDir, job.secondEndBound, job.secondDepth,
+                job.secondEndBoundEntityFace, job.secondEndBoundEntityVertex, "secondEndBoundEntityFace");
+        }
+    }
+    if (depths.forward + depths.backward < TOLERANCE.zeroLength * meter)
+    {
+        throw regenError("Cut depth is zero.", isSymmetric(job) || job.endBound == LightenBoundingType.BLIND ? ["depth"] : ["endBound"]);
+    }
+    return depths;
+}
 
 /**
  * Distance from the face to one end of the cut, measured along `direction`.
@@ -327,7 +425,7 @@ function endDistance(context is Context, definition is map, direction is Vector,
     if (boundType == LightenBoundingType.UP_TO_SURFACE)
     {
         // ----- Up To Surface Plane must be Parallel for Distance Measurement ----- //
-        if (isQueryEmpty(context, qParallelPlanes(boundFace, evPlane(context, { "face" : definition.face }))))
+        if (isQueryEmpty(context, qParallelPlanes(boundFace, definition.plane)))
         {
             throw regenError("Face is not parallel to part.", [faceParameter], boundFace);
         }
@@ -338,39 +436,188 @@ function endDistance(context is Context, definition is map, direction is Vector,
 
 /**
  * Sketch edges that become ribs: the rib lines in Manual mode, the extra rib lines in Automatic mode.
+ * Construction geometry is never a rib, even when a whole sketch is selected.
  */
 function ribEdgeQuery(definition is map) returns Query
 {
     const edges = isManual(definition) ? definition.locations : definition.extraLocations;
-    return edges == undefined ? qNothing() : edges;
+    if (edges == undefined)
+        return qNothing();
+    return qConstructionFilter(qEntityFilter(edges, EntityType.EDGE), ConstructionObject.NO);
+}
+
+// =====================================================================================
+// Make smaller: other wall / rib thicknesses
+// =====================================================================================
+
+/**
+ * The "Make smaller" selections, split into wall edges (edges of the part), rib sketch edges
+ * and sketch regions (generated ribs inside them), each with its thickness.
+ */
+function thicknessGroups(definition is map, toolRad is ValueWithUnits) returns array
+{
+    if (definition.makeSmaller != true)
+        return [];
+    var raw = [{ "entities" : definition.smallEntities, "thickness" : definition.smallThickness, "parameter" : "smallEntities" }];
+    if (definition.addSizes == true)
+    {
+        for (var i, item in definition.otherSizes)
+        {
+            raw = append(raw, { "entities" : item.sizeEntities, "thickness" : item.sizeThickness, "parameter" : "otherSizes[" ~ i ~ "].sizeEntities" });
+        }
+    }
+    var groups = [];
+    for (var entry in raw)
+    {
+        const edges = qEntityFilter(entry.entities, EntityType.EDGE);
+        groups = append(groups, {
+                    "wallEdges" : qSketchFilter(edges, SketchObject.NO),
+                    "ribEdges" : qConstructionFilter(qSketchFilter(edges, SketchObject.YES), ConstructionObject.NO),
+                    "regions" : qConstructionFilter(qSketchFilter(qEntityFilter(entry.entities, EntityType.FACE), SketchObject.YES), ConstructionObject.NO),
+                    "thickness" : entry.thickness,
+                    "ribHalfWidth" : (entry.thickness + 2 * toolRad) / 2,
+                    "parameter" : entry.parameter
+                });
+    }
+    return groups;
 }
 
 /**
- * Takes the part, selection face, toolRad, definition, and depths
- * ({ direction, forward, backward } from the face).
- *
- * Returns resulting part.
+ * Ribs for one face: sketch edges { edge, halfWidth } and generated segments { start, end, halfWidth }.
+ * Rib half widths include the tool radius that the final expand step takes back off.
+ * Later sizes win where selections overlap.
  */
-function baseOperations(context is Context, id is Id, part, face, toolRad, definition, depths is map)
+function faceRibs(context is Context, job is map, groups is array, toolRad is ValueWithUnits) returns map
 {
-    var toDelete = new box([]);
+    const defaultHalfWidth = (job.ribThickness + 2 * toolRad) / 2;
 
-    const partOffset = definition.thickness + toolRad;
+    var groupedEdges = [];
+    for (var group in groups)
+        groupedEdges = append(groupedEdges, group.ribEdges);
+
+    var edges = [];
+    for (var edge in evaluateQuery(context, qSubtraction(ribEdgeQuery(job), qUnion(groupedEdges))))
+    {
+        if (isParallelToPlane(context, edge, job.plane))
+            edges = append(edges, { "edge" : edge, "halfWidth" : defaultHalfWidth });
+    }
+    for (var group in groups)
+    {
+        for (var edge in evaluateQuery(context, group.ribEdges))
+        {
+            if (isParallelToPlane(context, edge, job.plane))
+                edges = append(edges, { "edge" : edge, "halfWidth" : group.ribHalfWidth });
+        }
+    }
+
+    var segments = [];
+    if (isAuto(job))
+    {
+        const raw = autoRibSegments(context, job, job.plane, toolRad);
+        if (size(raw) == 0)
+        {
+            throw regenError("No ribs fit this face with the chosen pattern. Try a smaller size.", [autoPatternParameter(job)]);
+        }
+        for (var segment in raw)
+        {
+            var halfWidth = defaultHalfWidth;
+            const middle = planeToWorld(job.plane, (segment[0] + segment[1]) / 2);
+            for (var group in groups)
+            {
+                if (isInsideRegions(context, group.regions, middle))
+                    halfWidth = group.ribHalfWidth;
+            }
+            segments = append(segments, { "start" : segment[0], "end" : segment[1], "halfWidth" : halfWidth });
+        }
+    }
+    return { "edges" : edges, "segments" : segments };
+}
+
+/**
+ * Wall edges of this face picked in "Make smaller", as points on the pocket tool's side faces
+ * (one wall + tool radius in from the edge, halfway down the cut) and how far to move those faces.
+ */
+function wallChanges(context is Context, job is map, groups is array) returns array
+{
+    var changes = [];
+    const faceEdges = qAdjacent(job.face, AdjacencyType.EDGE, EntityType.EDGE);
+    const middle = job.depths.direction * ((job.depths.forward - job.depths.backward) / 2);
+    for (var g, group in groups)
+    {
+        const delta = job.thickness - group.thickness;
+        if (abs(delta) < TOLERANCE.zeroLength * meter)
+            continue;
+        var points = [];
+        for (var edge in evaluateQuery(context, qIntersection([group.wallEdges, faceEdges])))
+        {
+            const tangent = evEdgeTangentLine(context, { "edge" : edge, "parameter" : 0.5 });
+            var inward = normalize(cross(job.plane.normal, tangent.direction));
+            if (!isOnFaceAt(context, job.face, tangent.origin + inward * HOLE_PROBE_DISTANCE))
+                inward = -inward;
+            points = append(points, tangent.origin + inward * job.partOffset + middle);
+        }
+        if (points != [])
+            changes = append(changes, { "points" : points, "delta" : delta, "parameter" : group.parameter, "index" : g });
+    }
+    return changes;
+}
+
+function isInsideRegions(context is Context, regions is Query, point is Vector) returns boolean
+{
+    for (var region in evaluateQuery(context, regions))
+    {
+        const onRegionPlane = project(evPlane(context, { "face" : region }), point);
+        if (isOnFaceAt(context, region, onRegionPlane))
+            return true;
+    }
+    return false;
+}
+
+function isOnFaceAt(context is Context, face is Query, point is Vector) returns boolean
+{
+    return evDistance(context, { "side0" : point, "side1" : face }).distance < TOLERANCE.zeroLength * meter;
+}
+
+/**
+ * True when the edge lies in a plane parallel to `plane`, so it can be drawn on it as a rib.
+ */
+function isParallelToPlane(context is Context, edge is Query, plane is Plane) returns boolean
+{
+    for (var line in evEdgeTangentLines(context, { "edge" : edge, "parameters" : [0, 0.5, 1] }))
+    {
+        if (abs(dot(line.direction, plane.normal)) > PARALLEL_TOLERANCE)
+            return false;
+    }
+    return true;
+}
+
+// =====================================================================================
+// Pocket tool
+// =====================================================================================
+
+/**
+ * Builds the pocket tool for one face: the face shrunk by (wall + tool radius), with wall
+ * changes, minus the ribs, grown back by the tool radius. Returns the tool bodies.
+ */
+function buildPocketTool(context is Context, id is Id, job is map, toolRad is ValueWithUnits, toDelete is box, warnings is box) returns Query
+{
+    const depths = job.depths;
+    const partOffset = job.partOffset;
 
     try
     {
         opExtrude(context, id + "secondExtrude", {
-                    "entities" : definition.face,
+                    "entities" : job.face,
                     "direction" : depths.direction,
                     "endBound" : BoundingType.BLIND,
                     "endDepth" : depths.forward + partOffset,
                     "startBound" : BoundingType.BLIND,
                     "startDepth" : depths.backward + partOffset
                 });
-        if (definition.exclude)
+        if (job.exclude)
         {
             opExtrude(context, id + "excludeExtrude", {
-                        "entities" : definition.excludeRegions,
+                        "entities" : job.excludeRegions,
                         "direction" : depths.direction,
                         "endBound" : BoundingType.BLIND,
                         "endDepth" : depths.forward + partOffset,
@@ -406,15 +653,42 @@ function baseOperations(context is Context, id is Id, part, face, toolRad, defin
         throw regenError("Failed to shell and offset bodies.");
     }
 
+    const tool = qCreatedBy(id + "secondShell", EntityType.BODY);
+
+    // ----- Make smaller: move the tool's side faces toward the picked walls ----- //
+    for (var change in job.walls)
+    {
+        var moveFaces = [];
+        for (var point in change.points)
+            moveFaces = append(moveFaces, qContainsPoint(qOwnedByBody(tool, EntityType.FACE), point));
+        const moving = qUnion(moveFaces);
+        if (isQueryEmpty(context, moving))
+        {
+            warnings[] = append(warnings[], "Some walls picked in Make smaller are too short to change.");
+            continue;
+        }
+        try
+        {
+            opOffsetFace(context, id + ("thinWall" ~ change.index), {
+                        "moveFaces" : moving,
+                        "offsetDistance" : change.delta
+                    });
+        }
+        catch
+        {
+            throw regenError("Could not change the wall thickness there. Try a thickness closer to the wall thickness.", [change.parameter]);
+        }
+    }
+
     try silent
     {
-        const ribs = buildRibs(context, id, face, ribEdgeQuery(definition), definition.autoSegments, depths, definition.ribThickness + (toolRad * 2), partOffset);
+        const ribs = buildRibs(context, id, job.plane, job.ribs, depths, partOffset);
 
         if (!isQueryEmpty(context, ribs))
         {
             opBoolean(context, id + "ribBoolean", {
                         "tools" : ribs,
-                        "targets" : qCreatedBy(id + "secondShell", EntityType.BODY),
+                        "targets" : tool,
                         "operationType" : BooleanOperationType.SUBTRACTION
                     });
         }
@@ -424,66 +698,58 @@ function baseOperations(context is Context, id is Id, part, face, toolRad, defin
     {
         // Expand the body by toolRadius
         expandWithFillet(context, id + "expandCombined", {
-                    "entities" : qCreatedBy(id + "secondShell", EntityType.BODY),
+                    "entities" : tool,
                     "noEditFaces" : qUnion([capEntities, startTracking(context, capEntities)]),
                     "offset" : toolRad
                 });
-
-        // For sheet metal capability, use booleanBodies
-        booleanBodies(context, id + "booleanFromPart", {
-                    "tools" : qCreatedBy(id + "secondShell", EntityType.BODY),
-                    "targets" : part,
-                    "operationType" : BooleanOperationType.SUBTRACTION
-                });
-        // Checks for bridges between bodies that do not follow rib requirements
     }
     catch
     {
         throw regenError("Failed to finalize and boolean resulting bodies.");
     }
-
-    try silent
-    {
-        // Detects for partial connections between walls
-        const toFixEdge = qAdjacent(qUnion(sharpEdgeCheck(context, qCreatedBy(id + "booleanFromPart", EntityType.EDGE)->qParallelEdges(face.normal))), AdjacencyType.EDGE, EntityType.FACE)->qSubtraction(qParallelPlanes(qCreatedBy(id + "booleanFromPart", EntityType.FACE), face));
-
-        if (!isQueryEmpty(context, toFixEdge))
-        {
-            // debug(context, toFix, DebugColor.RED);
-            try silent
-            {
-                opDeleteFace(context, id + "fixFaces", {
-                            "deleteFaces" : toFixEdge,
-                            "includeFillet" : false,
-                            "capVoid" : false,
-                            "leaveOpen" : false
-                        });
-            }
-        }
-    }
-
-    opDeleteBodies(context, id + "delete", { "entities" : qUnion(toDelete[]) });
-
-    return part;
+    return tool;
 }
 
 /**
- * Builds rib bars from sketch edges (lines and arcs) plus generated 2D segments [start, end]
- * in the face plane's coordinates. Returns the rib bodies, or qNothing() if there are none.
+ * Removes partial connections between walls left on the part, for one face's plane.
  */
-function buildRibs(context is Context, id is Id, plane, ribEdges is Query, segments is array, depths is map, thickness, extDist) returns Query
+function fixPartialWalls(context is Context, id is Id, booleanId is Id, plane is Plane)
 {
-    const lines = evaluateQuery(context, ribEdges);
-    const length = thickness / 2;
-    var toExtrude is array = [];
-    var toDelete = new box([]);
-
-    for (var i, rib in lines)
+    try silent
     {
-        var sketch = newSketchOnPlane(context, id + (i ~ "ribSketch"), { "sketchPlane" : plane });
-        if (isQueryEmpty(context, qGeometry(rib, GeometryType.ARC)))
+        const toFixEdge = qAdjacent(qUnion(sharpEdgeCheck(context, qCreatedBy(booleanId, EntityType.EDGE)->qParallelEdges(plane.normal))), AdjacencyType.EDGE, EntityType.FACE)->qSubtraction(qParallelPlanes(qCreatedBy(booleanId, EntityType.FACE), plane));
+
+        if (!isQueryEmpty(context, toFixEdge))
         {
-            const tangentLines = evEdgeTangentLines(context, { "edge" : rib, "parameters" : [0, 1] });
+            opDeleteFace(context, id, {
+                        "deleteFaces" : toFixEdge,
+                        "includeFillet" : false,
+                        "capVoid" : false,
+                        "leaveOpen" : false
+                    });
+        }
+    }
+}
+
+/**
+ * Builds rib bars on `plane` from sketch edges (lines, arcs, circles and other curves) and generated
+ * 2D segments. Returns the rib bodies, or qNothing() if there are none.
+ */
+function buildRibs(context is Context, id is Id, plane is Plane, ribs is map, depths is map, extDist) returns Query
+{
+    var toExtrude is array = [];
+    var toDelete is array = [];
+
+    for (var i, rib in ribs.edges)
+    {
+        const sketchId = id + (i ~ "ribSketch");
+        const edge = rib.edge;
+        const length = rib.halfWidth;
+        var sketch = newSketchOnPlane(context, sketchId, { "sketchPlane" : plane });
+        var regionsWithoutHoles = false;
+        if (!isQueryEmpty(context, qGeometry(edge, GeometryType.LINE)))
+        {
+            const tangentLines = evEdgeTangentLines(context, { "edge" : edge, "parameters" : [0, 1] });
             const startPoint2D = worldToPlane(plane, tangentLines[0].origin);
             const endPoint2D = worldToPlane(plane, tangentLines[1].origin);
             const longDir = normalize(endPoint2D - startPoint2D);
@@ -496,10 +762,22 @@ function buildRibs(context is Context, id is Id, plane, ribEdges is Query, segme
             corners = append(corners, corners[0]); // Close the polyline
             skPolyline(sketch, i ~ "rectangle", { "points" : corners });
         }
-        else if (!isQueryEmpty(context, qGeometry(rib, GeometryType.ARC)))
+        else if (!isQueryEmpty(context, qGeometry(edge, GeometryType.CIRCLE)))
         {
-            const tangentArc = evEdgeTangentLines(context, { "edge" : rib, "parameters" : [0, 0.5, 1] });
-            const arcOrigin = worldToPlane(plane, evCurveDefinition(context, { "edge" : rib }).coordSystem.origin);
+            // Full circle: a ring rib. Only the ring is extruded, not the disc inside it.
+            const circle = evCurveDefinition(context, { "edge" : edge });
+            const center = worldToPlane(plane, circle.coordSystem.origin);
+            skCircle(sketch, "outer", { "center" : center, "radius" : circle.radius + length });
+            if (circle.radius - length > TOLERANCE.zeroLength * meter)
+            {
+                skCircle(sketch, "inner", { "center" : center, "radius" : circle.radius - length });
+            }
+            regionsWithoutHoles = true;
+        }
+        else if (!isQueryEmpty(context, qGeometry(edge, GeometryType.ARC)))
+        {
+            const tangentArc = evEdgeTangentLines(context, { "edge" : edge, "parameters" : [0, 0.5, 1] });
+            const arcOrigin = worldToPlane(plane, evCurveDefinition(context, { "edge" : edge }).coordSystem.origin);
             const startPoint2D = worldToPlane(plane, tangentArc[0].origin);
             const startVec = vector((arcOrigin[0] - startPoint2D[0]) / sqrt((arcOrigin[0] - startPoint2D[0]) ^ 2 + (arcOrigin[1] - startPoint2D[1]) ^ 2), (arcOrigin[1] - startPoint2D[1]) / sqrt((arcOrigin[0] - startPoint2D[0]) ^ 2 + (arcOrigin[1] - startPoint2D[1]) ^ 2));
             const midPoint2D = worldToPlane(plane, tangentArc[1].origin);
@@ -521,23 +799,28 @@ function buildRibs(context is Context, id is Id, plane, ribEdges is Query, segme
             skArc(sketch, "arc1", { "start" : points[0], "mid" : points[5], "end" : points[3] });
             skArc(sketch, "arc2", { "start" : points[1], "mid" : points[4], "end" : points[2] });
         }
+        else
+        {
+            // Splines, ellipses and other curves: a band of constant width along the curve.
+            skPolyline(sketch, "band", { "points" : curveBand(context, edge, plane, length) });
+        }
         skSolve(sketch);
-        toExtrude = append(toExtrude, qSketchRegion(id + (i ~ "ribSketch")));
-        toDelete[] = append(toDelete[], qCreatedBy(id + (i ~ "ribSketch")));
+        toExtrude = append(toExtrude, qSketchRegion(sketchId, regionsWithoutHoles));
+        toDelete = append(toDelete, qCreatedBy(sketchId));
     }
 
     // Generated ribs: one sketch per rib, because rectangles sharing a sketch would also
     // turn the pockets enclosed between them into regions.
-    for (var j, segment in segments)
+    for (var j, segment in ribs.segments)
     {
-        if (norm(segment[1] - segment[0]) < TOLERANCE.zeroLength * meter)
+        if (norm(segment.end - segment.start) < TOLERANCE.zeroLength * meter)
             continue;
         const sketchId = id + ("autoRib" ~ j);
         var sketch = newSketchOnPlane(context, sketchId, { "sketchPlane" : plane });
-        skPolyline(sketch, "rectangle", { "points" : ribRectangle(segment[0], segment[1], length) });
+        skPolyline(sketch, "rectangle", { "points" : ribRectangle(segment.start, segment.end, segment.halfWidth) });
         skSolve(sketch);
         toExtrude = append(toExtrude, qSketchRegion(sketchId));
-        toDelete[] = append(toDelete[], qCreatedBy(sketchId));
+        toDelete = append(toDelete, qCreatedBy(sketchId));
     }
 
     if (toExtrude == [])
@@ -552,9 +835,33 @@ function buildRibs(context is Context, id is Id, plane, ribEdges is Query, segme
                 "startDepth" : depths.backward + extDist
             });
 
-    opDeleteBodies(context, id + "deleteRibSketchs", { "entities" : qUnion(toDelete[]) });
+    opDeleteBodies(context, id + "deleteRibSketchs", { "entities" : qUnion(toDelete) });
 
     return qCreatedBy(id + "ribExtrude", EntityType.BODY);
+}
+
+/**
+ * Closed outline of a constant-width band along any curve, in plane coordinates.
+ */
+function curveBand(context is Context, edge is Query, plane is Plane, halfWidth is ValueWithUnits) returns array
+{
+    const count = min(MAX_CURVE_SAMPLES, max(MIN_CURVE_SAMPLES, ceil(evLength(context, { "entities" : edge }) / halfWidth)));
+    var parameters = [];
+    for (var k = 0; k <= count; k += 1)
+        parameters = append(parameters, k / count);
+    const yDirection = cross(plane.normal, plane.x);
+    var left = [];
+    var right = [];
+    for (var line in evEdgeTangentLines(context, { "edge" : edge, "parameters" : parameters }))
+    {
+        const point = worldToPlane(plane, line.origin);
+        const along = normalize(vector(dot(line.direction, plane.x), dot(line.direction, yDirection)));
+        const across = vector(-along[1], along[0]) * halfWidth;
+        left = append(left, point + across);
+        right = concatenateArrays([[point - across], right]);
+    }
+    var outline = concatenateArrays([left, right]);
+    return append(outline, left[0]);
 }
 
 /**
