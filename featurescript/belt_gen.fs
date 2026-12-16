@@ -170,6 +170,7 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
         var gs = [];
         var pSkEntities;
         var routeMates = [];
+        var twoPulleys;   // { r1, r2, center } when the belt runs around just two pulleys
 
         if (definition.routeMode == BeltRouteMode.SKETCH_EDGES)
         {
@@ -185,6 +186,7 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
             nt = route.toothCount;
             interior = route.interior;
             routeMates = route.mateSystems;
+            twoPulleys = route.twoPulleys;
         }
         else
         {
@@ -329,6 +331,10 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
             pitchLen = last(ls);
             nt = beltToothCount(pitchLen, pitch);
             interior = cs[0];
+            if (size(cs) == 2)
+            {
+                twoPulleys = { "r1" : rs[0], "r2" : rs[1], "center" : norm(cs[1] - cs[0]) };
+            }
 
             //Extrude Teeth
             if (definition.teeth)
@@ -366,8 +372,8 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
             }
         }
 
-        //show the pitch length in a pop up box
-        reportFeatureInfo(context, id, "Pitch Length: " ~ roundToPrecision((pitchLen / millimeter), 3) ~ " mm");
+        //show the pitch length, and what rounding to a whole number of teeth changes, in a pop up box
+        reportFeatureInfo(context, id, beltRoundingInfo(pitchLen, nt, pitch, twoPulleys));
 
         skSolve(sk);
         var skq = qSubtraction(qSketchRegion(id + "sketch1"), qContainsPoint(qSketchRegion(id + "sketch1"), planeToWorld(p, interior)));
@@ -490,6 +496,79 @@ function beltToothCount(pitchLen is ValueWithUnits, pitch is ValueWithUnits) ret
     return round(pitchLen / pitch);
 }
 
+/**
+ * Info box text: the pitch length, and when it isn't a whole number of teeth, the belt it was
+ * rounded to and how much longer or shorter that belt is. For a two-pulley belt it also gives the
+ * center distance that fits that belt exactly and how far that is from the current one.
+ */
+function beltRoundingInfo(pitchLen is ValueWithUnits, nt is number, pitch is ValueWithUnits, twoPulleys) returns string
+{
+    const beltLength = nt * pitch;
+    var info = "Pitch Length: " ~ mmText(pitchLen) ~ " mm";
+    if (abs(beltLength - pitchLen) < 0.0005 * millimeter)
+    {
+        return info ~ " = " ~ nt ~ "T belt, no rounding.";
+    }
+    info = info ~ " = " ~ roundToPrecision(pitchLen / pitch, 2) ~ " teeth, rounded to " ~ nt ~ "T: belt "
+        ~ mmText(beltLength) ~ " mm (" ~ signedMmText(beltLength - pitchLen) ~ " mm).";
+    if (twoPulleys == undefined)
+    {
+        return info ~ " Center distance change is only shown for two-pulley belts.";
+    }
+    const center = twoPulleyCenter(twoPulleys.r1, twoPulleys.r2, beltLength, twoPulleys.center);
+    if (center == undefined)
+    {
+        return info ~ " No center distance fits a " ~ nt ~ "T belt.";
+    }
+    return info ~ " Center distance for " ~ nt ~ "T: " ~ mmText(center) ~ " mm ("
+        ~ signedMmText(center - twoPulleys.center) ~ " mm from " ~ mmText(twoPulleys.center) ~ " mm).";
+}
+
+/** Pitch length of an open belt around two pulleys of pitch radius r1 and r2, `center` apart. */
+function twoPulleyLength(r1 is ValueWithUnits, r2 is ValueWithUnits, center is ValueWithUnits) returns ValueWithUnits
+{
+    const delta = abs(r1 - r2);
+    return 2 * sqrt(center ^ 2 - delta ^ 2) + PI * (r1 + r2) + 2 * delta * asin(delta / center) / radian;
+}
+
+/**
+ * The center distance at which an open belt around two pulleys (pitch radius r1 and r2) is exactly
+ * `beltLength`, found by Newton's method from `start` (the length changes by 2 cos(wrap angle) per
+ * unit of center distance). Undefined if no center distance gives that length.
+ */
+function twoPulleyCenter(r1 is ValueWithUnits, r2 is ValueWithUnits, beltLength is ValueWithUnits, start is ValueWithUnits)
+{
+    const delta = abs(r1 - r2);
+    const smallest = delta * (1 + 1e-9) + 1e-9 * millimeter;
+    if (beltLength < twoPulleyLength(r1, r2, smallest))
+    {
+        return undefined;
+    }
+    var center = max(start, smallest);
+    for (var i = 0; i < 50; i += 1)
+    {
+        const error = twoPulleyLength(r1, r2, center) - beltLength;
+        if (abs(error) < 1e-7 * millimeter)
+        {
+            break;
+        }
+        center = max(center - error * center / (2 * sqrt(center ^ 2 - delta ^ 2)), smallest);
+    }
+    return center;
+}
+
+/** A length in millimetres to 3 decimals, as text. */
+function mmText(value is ValueWithUnits) returns string
+{
+    return "" ~ roundToPrecision(value / millimeter, 3);
+}
+
+/** A length in millimetres to 3 decimals with a + or - sign, as text. */
+function signedMmText(value is ValueWithUnits) returns string
+{
+    return (value >= 0 * millimeter ? "+" : "") ~ mmText(value);
+}
+
 /** A world direction as a unit 2D vector in the plane's coordinates. */
 function planeDirection(p is Plane, direction is Vector) returns Vector
 {
@@ -574,6 +653,7 @@ function drawSketchRoute(context is Context, sk is Sketch, p is Plane, routeEdge
                     "flipped" : flipped,
                     "isArc" : curve is Circle,
                     "coordSystem" : curve is Circle ? curve.coordSystem : undefined,
+                    "radius" : curve is Circle ? curve.radius : undefined,
                     "points" : points,
                     "dirs" : dirs,
                     "start" : length,
@@ -696,9 +776,26 @@ function drawSketchRoute(context is Context, sk is Sketch, p is Plane, routeEdge
         }
     }
 
+    // Two arcs and two lines: a two-pulley belt, so the info box can give the center distance.
+    var arcs = [];
+    for (var e in edges)
+    {
+        if (e.isArc)
+        {
+            arcs = append(arcs, e);
+        }
+    }
+    var twoPulleys;
+    if (n == 4 && size(arcs) == 2)
+    {
+        twoPulleys = { "r1" : arcs[0].radius, "r2" : arcs[1].radius,
+                "center" : norm(arcs[1].coordSystem.origin - arcs[0].coordSystem.origin) };
+    }
+
     return {
             "length" : length,
             "toothCount" : toothCount,
             "interior" : interior,
-            "mateSystems" : mateSystems };
+            "mateSystems" : mateSystems,
+            "twoPulleys" : twoPulleys };
 }
