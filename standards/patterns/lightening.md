@@ -9,7 +9,10 @@ which **shape** to pick. Two features:
   Published in Feature Studio **Lighten Plate (Ribs)** (folder "3 - Plates & Lightening" of the
   Orbit Features library, see `featurescript/LIBRARY.md`), branch `claude/autolighten`
   ([link](https://orbit1690.onshape.com/documents/303f1db504253f0f95b74c94/w/1ff32b80e8a5beebfad961ab/e/9c864f805f7ed3b4a60c1455)),
-  compiles clean on std 3112 (2026-11-07). Not yet run on a real plate.
+  compiles clean on std 3112 (2026-12-16). Not yet run on a real plate.
+  Also takes several faces at once, circle/curve rib sketches (construction ignored), and
+  *Make smaller* (+ *Add another size*) for thinner picked walls, rib lines, or generated ribs
+  inside a picked sketch region.
 - `featurescript/lighten_plate.fs` — **Lighten Plate**: hexagon and circle lattices (LT-1, LT-4).
 
 ### LT-0 Truss pockets that wrap around holes — team habit (seen, not yet confirmed)
