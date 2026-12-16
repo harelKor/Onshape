@@ -252,7 +252,6 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
                     }
                 }
 
-                println(adder);
 
                 rs = append(rs, evCurveDefinition(context, { "edge" : g.c }).radius + (g.i || d ? 0 * meter : d1) + adder);
                 rs1 = append(rs1, last(rs) + (g.i ? 1 : -1) * (d ? d2 : d1));
@@ -345,7 +344,7 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
                             {
                                 var v = normalize(ps[j + 1] - ps[j]);
                                 skCircle(sk, "1c" ~ i, { "center" : cs[jp] + (ps[j] - cs[jp]) * (1 + (gs[jp].i ? -d3 : d3) / rs[jp]) + v * (i * last(ls) / nt - ls[j]), "radius" : r1 });
-                                if (definition.d)
+                                if (d)
                                 {
                                     skCircle(sk, "2c" ~ i, { "center" : cs[jp] + (ps[j] - cs[jp]) * (1 + (gs[jp].i ? d3 : -d3) / rs[jp]) + v * (i * last(ls) / nt - ls[j]), "radius" : r1 });
                                 }
@@ -355,7 +354,7 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
                             {
                                 var a = angs[j - 1] + (i * last(ls) / nt - ls[j]) * (gs[jp].i ? -1 : 1) * radian / rs[jp];
                                 skCircle(sk, "1c" ~ i, { "center" : cs[jp] + (rs[jp] + (gs[jp].i ? -d3 : d3)) * vector(cos(a), sin(a)), "radius" : r1 });
-                                if (definition.d)
+                                if (d)
                                 {
                                     skCircle(sk, "2c" ~ i, { "center" : cs[jp] + (rs[jp] + (gs[jp].i ? d3 : -d3)) * vector(cos(a), sin(a)), "radius" : r1 });
                                 }
@@ -387,7 +386,7 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
             pitchLength = roundToPrecision((pitchLen / millimeter), 2) ~ "mm";
         }
         var featureName is string = "";
-        if (definition.d) //display DS for double sided belt
+        if (d) //display DS for double sided belt
         {
             featureName = nt ~ "T " ~ beltSize ~ " DS Belt - " ~ pitchLength;
         }
@@ -423,7 +422,7 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
         }
         else
         {
-            if (definition.d)
+            if (d)
             {
                 partName = nt ~ "T " ~ beltSize ~ " " ~ roundToPrecision((w / millimeter), 1) ~ "mm Wide DS Belt";
             }
@@ -481,10 +480,14 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
         }
     });
 
-/** Whole number of teeth for a belt path of this pitch length (rounds up unless just past a whole tooth). */
+/**
+ * Whole number of teeth for a belt path of this pitch length: the nearest belt.
+ * (It used to round up unless the path was within 0.1 tooth of a whole tooth, so a 115.13-tooth
+ * path became a 116T belt 4.4 mm too long instead of a 115T belt 0.6 mm short.)
+ */
 function beltToothCount(pitchLen is ValueWithUnits, pitch is ValueWithUnits) returns number
 {
-    return (pitchLen / pitch % 1 < 0.1) ? floor(pitchLen / pitch) : ceil(pitchLen / pitch);
+    return round(pitchLen / pitch);
 }
 
 /** A world direction as a unit 2D vector in the plane's coordinates. */
