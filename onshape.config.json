@@ -6,7 +6,8 @@
 
   "guard": {
     "writeWorkspacePrefix": "claude/",
-    "unguardedDocuments": []
+    "unguardedDocuments": ["8748c87b8ef17e45c2029b58"],
+    "_unguardedHelp": "8748c87b8ef17e45c2029b58 = Screw Library (CAD Resources), team approved editing Main directly."
   },
 
   "featureLibrary": {

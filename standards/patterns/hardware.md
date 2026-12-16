@@ -16,6 +16,15 @@ prove it's on the shelf — confirm and remove the mark.
 | Nyloc nuts | _?_ | Kepler mostly taps plates instead (see CN-9) |
 | Rivets | _?_ | none seen in the shooter |
 
+### Screws cut to length: Screw Library
+Onshape Standard Content only has stock lengths. For screws we cut to length, insert from the
+**Screw Library** document (CAD Resources folder,
+<https://orbit1690.onshape.com/documents/8748c87b8ef17e45c2029b58>): Insert → Other documents →
+Screw Library, then pick **Head** (socket / button / flat), **Size** (M2.5–M8, #8-32, #10-32,
+1/4-20) and **Length** (any value). The part is steel, named like `M5 x 17 BHCS`, its description
+says which stock length to cut it from, and its mate connector sits under the head (top of the
+head for flat heads). Geometry comes from `featurescript/screw_body.fs`.
+
 ## Holes
 | Hole | For | Notes |
 |---|---|---|
