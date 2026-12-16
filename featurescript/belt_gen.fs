@@ -372,8 +372,12 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
             }
         }
 
+        //rounding to a whole number of teeth: the belt's length, and for two pulleys the center distance that fits it
+        const beltLength = nt * pitch;
+        const roundedCenter = twoPulleys == undefined ? undefined : twoPulleyCenter(twoPulleys.r1, twoPulleys.r2, beltLength, twoPulleys.center);
+
         //show the pitch length, and what rounding to a whole number of teeth changes, in a pop up box
-        reportFeatureInfo(context, id, beltRoundingInfo(pitchLen, nt, pitch, twoPulleys));
+        reportFeatureInfo(context, id, beltRoundingInfo(pitchLen, nt, pitch, twoPulleys, roundedCenter));
 
         skSolve(sk);
         var skq = qSubtraction(qSketchRegion(id + "sketch1"), qContainsPoint(qSketchRegion(id + "sketch1"), planeToWorld(p, interior)));
@@ -401,6 +405,18 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
             featureName = nt ~ "T " ~ beltSize ~ " Belt - " ~ pitchLength;
         }
 
+        //Rounded to a whole number of teeth (by at least 0.01 mm when shown to 2 decimals): say so
+        //in the name, with how much the belt is longer or shorter than the path and, for two
+        //pulleys, the center distance that fits the belt and how far it is from the current one.
+        if (abs(beltLength - pitchLen) >= 0.005 * millimeter)
+        {
+            featureName = "WARNING " ~ featureName ~ " path, belt " ~ signedMmText(beltLength - pitchLen, 2) ~ "mm";
+            if (roundedCenter != undefined)
+            {
+                featureName = featureName ~ ", CD " ~ mmText(roundedCenter, 2) ~ "mm (" ~ signedMmText(roundedCenter - twoPulleys.center, 2) ~ "mm)";
+            }
+        }
+
         //Pitch Length deviation check: compares the raw calculated pitch length
         //(pitchLen, the exact belt path length before rounding to a whole number of
         //teeth) against the pitch length of the closest-fitting belt with a whole
@@ -409,7 +425,7 @@ export const BeltChainGen = defineFeature(function(context is Context, id is Id,
         //maximum, the feature name is replaced with "XXX" instead of the normal
         //descriptive name. Nothing about the belt geometry itself is changed by this
         //check.
-        var pitchLengthDeviation = abs(pitchLen - nt * pitch);
+        var pitchLengthDeviation = abs(pitchLen - beltLength);
         if (pitchLengthDeviation > definition.maxPitchLengthDeviation)
         {
             featureName = "XXX";
@@ -498,30 +514,29 @@ function beltToothCount(pitchLen is ValueWithUnits, pitch is ValueWithUnits) ret
 
 /**
  * Info box text: the pitch length, and when it isn't a whole number of teeth, the belt it was
- * rounded to and how much longer or shorter that belt is. For a two-pulley belt it also gives the
- * center distance that fits that belt exactly and how far that is from the current one.
+ * rounded to and how much longer or shorter that belt is. For a two-pulley belt it also gives
+ * `center`, the center distance that fits that belt exactly, and how far that is from the current one.
  */
-function beltRoundingInfo(pitchLen is ValueWithUnits, nt is number, pitch is ValueWithUnits, twoPulleys) returns string
+function beltRoundingInfo(pitchLen is ValueWithUnits, nt is number, pitch is ValueWithUnits, twoPulleys, center) returns string
 {
     const beltLength = nt * pitch;
-    var info = "Pitch Length: " ~ mmText(pitchLen) ~ " mm";
+    var info = "Pitch Length: " ~ mmText(pitchLen, 3) ~ " mm";
     if (abs(beltLength - pitchLen) < 0.0005 * millimeter)
     {
         return info ~ " = " ~ nt ~ "T belt, no rounding.";
     }
     info = info ~ " = " ~ roundToPrecision(pitchLen / pitch, 2) ~ " teeth, rounded to " ~ nt ~ "T: belt "
-        ~ mmText(beltLength) ~ " mm (" ~ signedMmText(beltLength - pitchLen) ~ " mm).";
+        ~ mmText(beltLength, 3) ~ " mm (" ~ signedMmText(beltLength - pitchLen, 3) ~ " mm).";
     if (twoPulleys == undefined)
     {
         return info ~ " Center distance change is only shown for two-pulley belts.";
     }
-    const center = twoPulleyCenter(twoPulleys.r1, twoPulleys.r2, beltLength, twoPulleys.center);
     if (center == undefined)
     {
         return info ~ " No center distance fits a " ~ nt ~ "T belt.";
     }
-    return info ~ " Center distance for " ~ nt ~ "T: " ~ mmText(center) ~ " mm ("
-        ~ signedMmText(center - twoPulleys.center) ~ " mm from " ~ mmText(twoPulleys.center) ~ " mm).";
+    return info ~ " Center distance for " ~ nt ~ "T: " ~ mmText(center, 3) ~ " mm ("
+        ~ signedMmText(center - twoPulleys.center, 3) ~ " mm from " ~ mmText(twoPulleys.center, 3) ~ " mm).";
 }
 
 /** Pitch length of an open belt around two pulleys of pitch radius r1 and r2, `center` apart. */
@@ -557,16 +572,16 @@ function twoPulleyCenter(r1 is ValueWithUnits, r2 is ValueWithUnits, beltLength 
     return center;
 }
 
-/** A length in millimetres to 3 decimals, as text. */
-function mmText(value is ValueWithUnits) returns string
+/** A length in millimetres to `decimals` places, as text. */
+function mmText(value is ValueWithUnits, decimals is number) returns string
 {
-    return "" ~ roundToPrecision(value / millimeter, 3);
+    return "" ~ roundToPrecision(value / millimeter, decimals);
 }
 
-/** A length in millimetres to 3 decimals with a + or - sign, as text. */
-function signedMmText(value is ValueWithUnits) returns string
+/** A length in millimetres to `decimals` places with a + or - sign, as text. */
+function signedMmText(value is ValueWithUnits, decimals is number) returns string
 {
-    return (value >= 0 * millimeter ? "+" : "") ~ mmText(value);
+    return (value >= 0 * millimeter ? "+" : "") ~ mmText(value, decimals);
 }
 
 /** A world direction as a unit 2D vector in the plane's coordinates. */
