@@ -5,17 +5,18 @@ description: Suggest or apply plate lightening (pockets) in an Onshape part stud
 
 # Plate lightening
 
+`<design>` is the `design/` folder of the Orbit1690Claude repo (see CLAUDE.md for where to find it).
+
 ## Suggest mode (default)
 
 1. `plate_report` on the part studio. Candidates: `isPlate` true, aluminum/polycarbonate,
    face area large enough for at least a few pockets.
 2. `part_studio_summary` for current masses (needs materials — if missing, say so and offer
    the `materials` skill first; weight savings are meaningless without density).
-3. For each candidate propose parameters within `standards/design-rules.md`:
-   - web width ≥ max(3 mm, 1.5 × thickness) (PL-2)
-   - edge margin ≥ max(4 mm, 1.5 × thickness) (PL-3)
-   - hole margin ≥ largest bolt hole diameter, ≥ 5 mm near bearing bores (PL-4, PL-5)
-   - corner radius ≥ 1.5 mm (PL-6); pocket size roughly 3–6 × web width
+3. Decide for each plate whether it is **high on the robot or fast-moving** (save weight hard) or **low
+   structure** (can stay heavier), and ask if it isn't clear. Ask where the loads enter too. Then
+   propose web, edge, hole ring and corner radius from `<design>/plates.md`; pocket size roughly
+   3–6 × web width. Leave plates solid where LT-5 applies.
 4. Estimate the saving (rough: removed area fraction ≈ (s / (s + w))² for pocket flat size s and
    web w, times usable area inside margins × thickness × density). Present a table and stop.
 
@@ -24,7 +25,7 @@ description: Suggest or apply plate lightening (pockets) in an Onshape part stud
 - Truss / Warren / grid / triangle-grid pockets (LT-0, LT-2, LT-3): **Lighten Plate (Ribs)**
   (`featurescript/part_lighten.fs`), Lightening type *Automatic*. Add it with `add_feature`
   (feature type `lighteningGen`) once its Feature Studio is published; start from the numbers in
-  `standards/patterns/lightening.md`.
+  `<design>/plates.md`.
 - Hexagon / circle lattices (LT-1, LT-4): **Lighten Plate** via `add_lighten_feature` (below).
 
 ## Do mode (only when the user asks to apply)

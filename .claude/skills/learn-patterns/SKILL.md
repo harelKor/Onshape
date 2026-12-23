@@ -1,12 +1,14 @@
 ---
 name: learn-patterns
-description: Study the team's existing Onshape designs (past robots, good mechanisms, things that failed) and turn what they do into entries in standards/patterns/ so future suggestions match the team's style. Use when the user shares design documents to learn from, or asks Claude to learn the team's design habits.
+description: Study the team's existing Onshape designs (past robots, good mechanisms, things that failed) and turn what they do into entries in design/ of the Orbit1690Claude repo so future suggestions match the team's style. Use when the user shares design documents to learn from, or asks Claude to learn the team's design habits.
 ---
 
 # Learn patterns from team designs
 
+`<design>` is the `design/` folder of the Orbit1690Claude repo (see CLAUDE.md for where to find it).
+
 Claude does not remember documents between sessions. "Learning" means writing what the
-designs show into `standards/patterns/`, with links back to the examples. Read-only in Onshape.
+designs show into `<design>`, with links back to the examples. Read-only in Onshape.
 
 ## 1. Pick sources — cheapest first
 
@@ -17,11 +19,11 @@ See the sources table in `standards/patterns/README.md`. Prefer, in order:
 2. **Screenshots / photos** pasted in chat, and the team's own docs in the repo.
 3. **Web** — FRCDesign.org, team technical binders, Chief Delphi / Open Alliance. Summarise in
    your own words, link the source, mark the pattern *generic, from <source>*.
-4. **Interview** — ask senior students about the `_?_` blanks and last season's failures.
+4. **Interview** — ask Harel the "Open questions" in `<design>` and last season's failures.
 5. **Onshape links** — only when the above can't answer it.
 
 For every design, ask what it is and why it's worth learning from:
-- "we'd build this again" → patterns to copy
+- "we'd build this again" → patterns to copy, and a row in `<design>/examples.md`
 - "this broke / was a pain" → `lessons.md`
 - the system it belongs to, the season, and whose team it is
 
@@ -55,9 +57,9 @@ Look across the studios, not at one alone:
 ## 4. Write it down — show the diff first
 
 - Update the matching pattern: real numbers, plus an **Examples** link (the part studio URL).
-  Keep "draft" on anything a student hasn't confirmed.
-- New habit with no pattern yet → a new draft entry with the next ID.
+  Mark anything Harel hasn't confirmed `[suggestion]`.
+- New habit with no pattern yet → a new `[suggestion]` entry with the next ID.
 - Failures → `lessons.md`, worded the way the user described them.
-- Where our designs break `design-rules.md` again and again, **don't** edit the rule — list it
+- Where our designs break the rules in `plates.md` again and again, **don't** edit the rule — list it
   for the user: the rule may be wrong, or the habit may be bad.
 - Show the user a summary of what changed and ask before committing.

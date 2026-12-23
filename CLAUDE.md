@@ -28,9 +28,14 @@ Claude ──► in-app browser (Onshape web UI, signed in as the user) — no A
 - `scripts/step_analyze.py` measures exported STEP files locally (no API calls) — prefer it for
   studying past or other teams' designs. Setup: `standards/patterns/README.md`.
 - `onshape.config.json` lists the robot's systems, their design documents and weight budgets.
-- `standards/` holds the team rules Claude reviews against: `design-rules.md` and `materials.json`.
-  `standards/patterns/` holds the team's preferred solutions (lightening, joints, hardware,
-  lessons learned) that suggestions are based on.
+- **Team design rules, joint patterns and lessons are in the Orbit1690Claude repo**, folder `design/`:
+  `plates.md`, `joints.md`, `lessons.md`, `process.md`, `examples.md`. On Harel's PC that is
+  `C:/Users/harel/Orbit1690Claude/design/`; anywhere else, clone
+  https://github.com/harelKor/Orbit1690Claude. Pull it before reading, and follow its `CLAUDE.md` when
+  writing to it. Skills below call this folder `<design>`. If you can't open it, say so and stop: don't
+  review or lighten from memory.
+- Never copy those rules or any season design into this repo. `standards/` here holds only
+  `materials.json`, which the scripts read.
 
 ## Hard rules
 
@@ -59,13 +64,13 @@ Use the skill for each workflow — they hold the step-by-step procedures:
 
 | Skill | When |
 |---|---|
-| `design-review` | Review a part studio or assembly against `standards/design-rules.md` |
+| `design-review` | Review a part studio or assembly against `<design>/plates.md`, `joints.md` and `lessons.md` |
 | `lighten` | Suggest or apply plate lightening |
 | `materials` | Find parts without materials and assign team materials |
 | `weight-check` | Total system / robot weight against budgets |
 | `new-feature` | Write or change FeatureScript in `featurescript/` and paste it into Onshape through the browser |
-| `design-suggest` | Suggest lightening shapes, joints and hardware from `standards/patterns/` |
-| `learn-patterns` | Study team designs the user shares and record their habits in `standards/patterns/` |
+| `design-suggest` | Suggest lightening shapes, joints and hardware from `<design>` |
+| `learn-patterns` | Study team designs the user shares and record their habits in `<design>` |
 
 ## FeatureScript conventions (`featurescript/`)
 

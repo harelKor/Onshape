@@ -1,17 +1,19 @@
 ---
 name: design-suggest
-description: Suggest design improvements for an Onshape part studio — lightening shapes, connection/joint solutions, hardware — using the team's pattern library in standards/patterns/. Use when asked for design ideas, suggestions, how to connect or attach parts, or how to make something lighter or stronger.
+description: Suggest design improvements for an Onshape part studio — lightening shapes, connection/joint solutions, hardware — using the team's pattern library (design/ in Orbit1690Claude). Use when asked for design ideas, suggestions, how to connect or attach parts, or how to make something lighter or stronger.
 ---
 
 # Design suggestions
+
+`<design>` is the `design/` folder of the Orbit1690Claude repo (see CLAUDE.md for where to find it).
 
 Suggestions come from **the team's patterns first**, generic FRC knowledge second. Always say
 which one a suggestion comes from.
 
 ## Suggest mode (default, read-only)
 
-1. **Read the library:** `standards/patterns/*.md` (especially `lessons.md`, including the rejected
-   suggestions table) and `standards/design-rules.md`. Read `hardware.md` before naming any part.
+1. **Read the library:** `<design>/lessons.md` (including the rejected suggestions table), `plates.md`
+   and `joints.md`. Check the hardware table in `joints.md` before naming any part.
 2. **Gather geometry — about 4 calls per part studio:**
    - `plate_report` → plates, thickness, holes, faceIds (1 call)
    - `run_fs_query` with `part_contacts` → which parts touch, and the holes at each joint (1 call).
@@ -23,9 +25,9 @@ which one a suggestion comes from.
 4. **Work out the job of each part:** what it holds, where loads go (pivots, bearings, motor mounts,
    frame joints). Ask the user when it isn't clear from the render — don't guess loads.
 5. **Match against the patterns:**
-   - Plates → lightening shape (`lightening.md`), within PL rules.
-   - Each contact → is it a known joint pattern (`connections.md`)? Too few fasteners, missing
-     gusset, a pocket near the joint, hardware not in `hardware.md`?
+   - Plates → lightening shape (`plates.md`), within PL rules.
+   - Each contact → is it a known joint pattern (`joints.md`)? Too few fasteners, missing
+     gusset, a pocket near the joint, hardware not listed in `joints.md`?
    - Anything that repeats a `lessons.md` entry is the top priority.
 6. **Report** — ranked, most important first. For each suggestion:
    part(s) · what to change · pattern / rule / lesson ID · why · rough effect (mass in kg, fastener

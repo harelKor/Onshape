@@ -1,44 +1,16 @@
-# Design pattern library
+# Learning from existing designs
 
-`design-rules.md` says what is **not allowed**. These files say what the team **likes to do**:
-the solutions Claude should suggest, when each one fits, and real examples from our CAD.
-
-| File | Covers |
-|---|---|
-| `lightening.md` | Pocket shapes and when to use each |
-| `connections.md` | Joints: tube–plate, gussets, standoffs, shafts, bearings, polycarb |
-| `hardware.md` | Fasteners, bearings and spacers we actually stock |
-| `lessons.md` | What broke or annoyed us, and what we do instead now |
-
-## How a pattern is written
-
-```markdown
-### CN-3 Tube to plate — rivets
-- **Use when:** ...
-- **Avoid when:** ...
-- **Numbers:** spacing, edge distance, count per joint
-- **Hardware:** (from hardware.md)
-- **Why we like it:** one line
-- **Examples:** [Intake side plate 2026](https://orbit1690.onshape.com/documents/...)  ← a real part studio
-- **Source:** team decision / learned from <doc> / lesson LL-4
-```
-
-- Each pattern has an ID (`LT-`, `CN-`, `LL-`) so suggestions can cite it.
-- Anything marked **draft** is a generic FRC default Claude wrote. Students confirm it or edit it,
-  then delete the word "draft".
-- **Examples** links are what make suggestions look like *our* robot. Add one whenever a design is
-  one we'd copy again.
-- When students reject a suggestion, write the reason into the pattern (or `lessons.md`)
-  so it isn't suggested again.
+The patterns and rules moved to the `design/` folder of the Orbit1690Claude repo on 2026-12-23 (see
+`CLAUDE.md`). This page keeps only the sources and the STEP analysis setup.
 
 ## Sources Claude can learn from
 
 | Source | Onshape API calls | Good for |
 |---|---|---|
 | STEP files + `scripts/step_analyze.py` | **none** | Real numbers: pocket shapes/webs/margins, hole sizes, fasteners per joint — ours and other teams' published CAD |
-| Screenshots / photos pasted in chat | none | What a mechanism does, broken parts (→ `lessons.md`) |
+| Screenshots / photos pasted in chat | none | What a mechanism does, broken parts (→ `lessons.md` in `design/`) |
 | Web: FRCDesign.org, team binders, Chief Delphi / Open Alliance | none | Generic patterns and the reasoning behind them (summarised, linked, marked *generic*) |
-| Interview: Claude asks, students answer | none | Team habits and the `_?_` blanks |
+| Interview: Claude asks, students answer | none | Team habits and the open questions in `design/` |
 | Onshape links (`plate_report`, `part_contacts`) | ~3 per part studio | Live work on this season's robot |
 
 ## Local STEP analysis
